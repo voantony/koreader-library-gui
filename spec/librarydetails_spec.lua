@@ -411,3 +411,107 @@ describe("long-press opens the card, a tap still opens the book", function()
         eq(v:openNamedShelf("authors", "Nobody"), false)
     end)
 end)
+
+describe("star ratings", function()
+    it("clamps to whole stars 1-5, everything else is no rating", function()
+        eq(Core.clampRating(1), 1)
+        eq(Core.clampRating(5), 5)
+        eq(Core.clampRating("4"), 4)
+        eq(Core.clampRating(0), nil)
+        eq(Core.clampRating(6), nil)
+        eq(Core.clampRating(2.5), nil)
+        eq(Core.clampRating("five"), nil)
+        eq(Core.clampRating(nil), nil)
+    end)
+
+    it("tap star N sets N; tap the active star N clears to 0", function()
+        eq(Core.toggleRating(0, 3), 3)
+        eq(Core.toggleRating(nil, 5), 5)
+        eq(Core.toggleRating(3, 3), 0)
+        eq(Core.toggleRating(3, 4), 4)
+        eq(Core.toggleRating(4, 4), 0)
+        eq(Core.toggleRating(2, 0), 2) -- a tap outside the stars changes nothing
+        eq(Core.toggleRating(2, 9), 2)
+    end)
+
+    it("saving a rating preserves status, note and everything else", function()
+        local summary = { status = "complete", note = "Loved the ending", rating = 2, custom = "x" }
+        local saved = Core.applyRating(summary, 5)
+        eq(saved.rating, 5)
+        eq(saved.status, "complete")
+        eq(saved.note, "Loved the ending")
+        eq(saved.custom, "x")
+        eq(summary.rating, 2) -- the caller's table is not mutated
+        local cleared = Core.applyRating(summary, 0)
+        eq(cleared.rating, nil)
+        eq(cleared.status, "complete")
+        eq(cleared.note, "Loved the ending")
+        same(Core.applyRating(nil, 3), { rating = 3 })
+        same(Core.applyRating(nil, 0), {})
+    end)
+
+    it("the index reads summary.rating into book.rating", function()
+        local data = {}
+        local idx = Index.new{
+            root = "/b", cache_file = os.tmpname(),
+            fs = { attributes = function(_, f) return f and 1 or { mode = "file", modification = 1 } end },
+            docsettings = {
+                findSidecarFile = function(_, path) return data[path] and path .. ".sdr" end,
+                openSettingsFile = function(file) return { data = data[file:gsub("%.sdr$", "")] } end,
+            },
+        }
+        data["/b/rated.epub"] = { summary = { status = "complete", rating = 4 }, percent_finished = 1 }
+        local b = { path = "/b/rated.epub" }
+        idx:refreshState(b)
+        eq(b.rating, 4)
+        data["/b/odd.epub"] = { summary = { status = "reading", rating = 7 }, percent_finished = 0.5 }
+        local c = { path = "/b/odd.epub" }
+        idx:refreshState(c)
+        eq(c.rating, nil)
+        local d = { path = "/b/none.epub" }
+        idx:refreshState(d)
+        eq(d.rating, nil)
+    end)
+
+    it("rating rides the index cache state fields", function()
+        local cached = Core.deserialize(Core.serialize({ entries = Core.toCacheEntries{
+            { path = "/r", size = 1, modification = 1, status = "complete", rating = 5, cal = "s", src = "bim" },
+        } }))
+        local reused = Core.reconcile({ { path = "/r", size = 1, modification = 1 } }, cached.entries, "s")
+        eq(reused[1].rating, 5)
+    end)
+end)
+
+describe("compact facts for the hero", function()
+    it("formats format, pages and size as pills, skipping what is missing", function()
+        same(Core.compactFacts({ ext = "epub", pages = 312, size = 420 * 1024 }),
+            { "EPUB", "312 pages", "420 KB" })
+        eq(Core.compactFactsLine({ ext = "epub", pages = 312, size = 420 * 1024 }),
+            "EPUB \u{00B7} 312 pages \u{00B7} 420 KB")
+        same(Core.compactFacts({ name = "Book.PDF", pages = 1 }), { "PDF", "1 page" })
+        same(Core.compactFacts({ path = "/books/x.mobi" }), { "MOBI" })
+        same(Core.compactFacts({}), {})
+        eq(Core.compactFactsLine({}), nil)
+        eq(Core.compactFactsLine(nil), nil)
+    end)
+
+    it("human sizes drop a trailing .0 but keep real fractions", function()
+        eq(Core.humanSize(420 * 1024), "420 KB")
+        eq(Core.humanSize(1536), "1.5 KB")
+        eq(Core.humanSize(9000000), "8.6 MB")
+        eq(Core.humanSize(512), "512 B")
+        eq(Core.humanSize(nil), nil)
+        eq(Core.humanSize(-3), nil)
+    end)
+
+    it("last read is relative: today, Yesterday, then a short date", function()
+        local now = os.time({ year = 2026, month = 12, day = 2, hour = 12 })
+        eq(Core.lastReadLabel(now - 3600, now), "Last read today")
+        eq(Core.lastReadLabel(now - 86400, now), "Last read Yesterday")
+        eq(Core.lastReadLabel(0, now), nil)
+        eq(Core.lastReadLabel(nil, now), nil)
+        local old = Core.lastReadLabel(now - 40 * 86400, now)
+        eq(old:sub(1, 10), "Last read ")
+        eq(#old > 10, true)
+    end)
+end)

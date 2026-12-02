@@ -418,10 +418,11 @@ describe("Ways onto the Reading log", function()
         local items = {}
         Library.addToMainMenu(self, items)
         local rows = items.library.sub_item_table
-        local reading, home, provider, style, daily, cont, yearly, after, startup
-        local ri, hi, pi, sti, di, ci, yi, ai, si
+        local reading, home, provider, style, daily, cont, yearly, after, startup, highlights
+        local ri, hi, pi, sti, di, ci, yi, ai, si, hli
         for i, entry in ipairs(rows) do
             if entry.text == "Reading log" then reading, ri = entry, i end
+            if entry.text == "Highlights" then highlights, hli = entry, i end
             if entry.text_func and entry.text_func():find("Home page", 1, true) == 1 then home, hi = entry, i end
             if entry.text_func and entry.text_func():find("Reading log provider", 1, true) == 1 then provider, pi = entry, i end
             if entry.text_func and entry.text_func():find("Stats style", 1, true) == 1 then style, sti = entry, i end
@@ -432,6 +433,7 @@ describe("Ways onto the Reading log", function()
             if entry.text_func and entry.text_func():find("On startup", 1, true) == 1 then startup, si = entry, i end
         end
         eq(reading ~= nil, true)
+        eq(highlights ~= nil, true)
         eq(home ~= nil, true)
         eq(provider ~= nil, true)
         eq(style ~= nil, true)
@@ -440,7 +442,8 @@ describe("Ways onto the Reading log", function()
         eq(yearly ~= nil, true)
         eq(after ~= nil, true)
         eq(startup ~= nil, true)
-        eq(hi, ri + 1)
+        eq(hli, ri + 1)
+        eq(hi, hli + 1)
         eq(pi, hi + 1)
         eq(sti, pi + 1)
         eq(di, sti + 1)

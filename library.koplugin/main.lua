@@ -822,6 +822,8 @@ function Library:onDispatcherRegisterActions()
     })
     D:registerAction("library_show",
         { category = "none", event = "ShowLibrary", title = _("Library"), general = true })
+    D:registerAction("library_highlights",
+        { category = "none", event = "ShowHighlights", title = _("Highlights"), general = true })
     D:registerAction("library_search",
         { category = "none", event = "SearchLibrary", title = _("Search library"), general = true })
     D:registerAction("library_resume",
@@ -1500,6 +1502,12 @@ function Library:openChosenReadingLog()
     end
     if route.toast then self:showReadingLogToast(route.toast) end
     return false
+end
+
+--- Dispatcher event ShowHighlights, the ☰ entry, and the ☰ → Library item.
+function Library:onShowHighlights()
+    local Highlights = require("libraryhighlights")
+    return Highlights.show(self)
 end
 
 --- Dispatcher event ShowReadingLog, the ☰ entry, and the grid's Log button.
@@ -2319,6 +2327,9 @@ function Library:showBookDetails(book, view, opts)
         time_left = time_left,
         description = self:loadDescription(book),
         facts = Core.bookFacts(book),
+        compact_facts = Core.compactFacts(book),
+        compact_line = Core.compactFactsLine(book),
+        last_read_label = Core.lastReadLabel(book.last_opened),
         copies = Core.copyChoices(book),
     }
     -- A name whose shelf would hold only this book is plain text, not a link.
@@ -2372,6 +2383,10 @@ function Library:showBookDetails(book, view, opts)
         on_want = function()
             local now = self:toggleWantToRead(book, view)
             if now ~= nil and card.setWantLabel then card:setWantLabel(now) end
+        end,
+        on_rating = function(rating)
+            self:setBookRating(book, rating, view)
+            if card.setRating then card:setRating(book.rating) end
         end,
         on_shelf = function(kind, name)
             self:closeOverLibrary(card, view)
@@ -2822,6 +2837,15 @@ function Library:showLibraryMenu(view)
             callback = function()
                 close()
                 self:onShowReadingLog()
+            end,
+        },
+    })
+    table.insert(buttons, {
+        {
+            text = _("Highlights"),
+            callback = function()
+                close()
+                self:onShowHighlights()
             end,
         },
     })
@@ -4241,6 +4265,10 @@ function Library:addToMainMenu(menu_items)
             {
                 text = _("Reading log"),
                 callback = function() self:onShowReadingLog() end,
+            },
+            {
+                text = _("Highlights"),
+                callback = function() self:onShowHighlights() end,
             },
             self:homePageMenu(),
             self:readingLogProviderMenu(),

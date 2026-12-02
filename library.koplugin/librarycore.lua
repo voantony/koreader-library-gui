@@ -2193,13 +2193,13 @@ end
 -- Incremental index cache
 ----------------------------------------------------------------------------
 
-Core.CACHE_VERSION = 3
+Core.CACHE_VERSION = 4
 
 --- Reading state kept in the index cache (refreshed when the sidecar changes).
 -- `opened`, `doc_status` and `time_left` ride along so a tile never has to
 -- open a sidecar or the statistics database again.
 Core.STATE_FIELDS = { "sc_mtime", "status", "percent", "pages", "m_start", "m_chap",
-    "opened", "doc_status", "time_left", "open_path", "finished_at" }
+    "opened", "doc_status", "time_left", "open_path", "finished_at", "rating" }
 
 function Core.copyState(to, from)
     for _, k in ipairs(Core.STATE_FIELDS) do to[k] = from[k] end
@@ -2246,7 +2246,7 @@ local CACHED_FIELDS = {
     "size", "modification", "title", "authors", "series", "series_index",
     "keywords", "src", "cal", "uuid", "isbn", "year",
     "sc_mtime", "status", "percent", "pages", "m_start", "m_chap",
-    "opened", "doc_status", "time_left", "open_path", "finished_at",
+    "opened", "doc_status", "time_left", "open_path", "finished_at", "rating",
 }
 
 function Core.toCacheEntries(books)
@@ -2893,6 +2893,89 @@ function Core.detailsStatusAction(book)
         return "mark_unread"
     end
     return "mark_finished"
+end
+
+--- A stored 1-5 star rating, or nil. Anything else in a sidecar (0,
+-- text, 7, 2.5) is not a rating the card can show.
+function Core.clampRating(v)
+    local n = tonumber(v)
+    if not n or n ~= math.floor(n) or n < 1 or n > 5 then return nil end
+    return n
+end
+
+--- Star row tap math: tapping star N sets the rating to N; tapping the
+-- star that is already lit clears it back to 0 (no rating).
+function Core.toggleRating(current, tapped)
+    local t = Core.clampRating(tapped)
+    if not t then return Core.clampRating(current) or 0 end
+    if t == Core.clampRating(current) then return 0 end
+    return t
+end
+
+--- A copy of `summary` with the rating applied (0 or nil removes it).
+-- Every other key -- status, note, anything KOReader keeps there -- is
+-- preserved exactly, so saving a rating never loses the reading status.
+function Core.applyRating(summary, rating)
+    local out = {}
+    if type(summary) == "table" then
+        for k, v in pairs(summary) do out[k] = v end
+    end
+    out.rating = Core.clampRating(rating)
+    return out
+end
+
+--- File size without a trailing ".0": 430080 -> "420 KB", 1536 -> "1.5 KB".
+function Core.humanSize(bytes)
+    bytes = tonumber(bytes)
+    if not bytes or bytes < 0 then return nil end
+    if bytes < 1024 then return string.format("%d B", math.floor(bytes)) end
+    local units = { "KB", "MB", "GB" }
+    local value = bytes
+    for _, unit in ipairs(units) do
+        value = value / 1024
+        if value < 1024 or unit == "GB" then
+            local text = string.format("%.1f", value):gsub("%.0$", "")
+            return text .. " " .. unit
+        end
+    end
+end
+
+--- The compact facts the details hero shows as pills, in order: format,
+-- pages, file size. Missing pieces are skipped, never guessed.
+function Core.compactFacts(book)
+    local facts = {}
+    if type(book) ~= "table" then return facts end
+    local ext = type(book.ext) == "string" and book.ext or ""
+    if ext == "" then
+        local name = book.name or book.path or ""
+        ext = Core.extension(type(name) == "string" and name or "")
+    end
+    if ext ~= "" then facts[#facts + 1] = ext:upper() end
+    local pages = tonumber(book.pages)
+    if pages and pages >= 1 then
+        pages = math.floor(pages + 0.5)
+        facts[#facts + 1] = pages == 1 and "1 page" or (pages .. " pages")
+    end
+    local size = Core.humanSize(book.size)
+    if size then facts[#facts + 1] = size end
+    return facts
+end
+
+--- The pills on one line: "EPUB \u{00B7} 312 pages \u{00B7} 420 KB".
+function Core.compactFactsLine(book)
+    local facts = Core.compactFacts(book)
+    if #facts == 0 then return nil end
+    return table.concat(facts, " \u{00B7} ")
+end
+
+--- "Last read Yesterday" / "Last read today" / "Last read 3 Mar", or nil
+-- when the book was never opened.
+function Core.lastReadLabel(ts, now)
+    local short = Core.shortDate(ts, now)
+    if not short then return nil end
+    if short == "Yesterday" then return "Last read Yesterday" end
+    if short == "Just now" or short:find(" ago$") then return "Last read today" end
+    return "Last read " .. short
 end
 
 --- The primary button only dismisses the card when this book is already

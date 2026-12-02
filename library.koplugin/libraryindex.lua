@@ -278,6 +278,7 @@ function Index:refreshState(book)
     if not data then
         book.status, book.percent, book.pages = "new", nil, nil
         book.opened, book.doc_status, book.time_left = false, nil, nil
+        book.rating = nil
         Core.applyMarks(book, nil)
         return nil
     end
@@ -290,6 +291,7 @@ function Index:refreshState(book)
     book.status = norm or "reading"
     book.percent = tonumber(data.percent_finished)
     book.pages = tonumber(data.doc_pages)
+    book.rating = Core.clampRating(summary.rating)
     if norm == "complete" then
         book.finished_at = tonumber(summary.modified) or false
     else
