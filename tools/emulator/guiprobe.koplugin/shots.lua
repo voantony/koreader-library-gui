@@ -1993,6 +1993,60 @@ scenarios.readinglog = function()
     end)
 end
 
+scenarios.finished = function()
+    whenLibrary(function()
+        q(0.4, function()
+            dismissNotices()
+            local plugin = lib()
+            local ok, books = pcall(function() return plugin:getBooks() end)
+            if not ok or type(books) ~= "table" then books = {} end
+            P("finished books", tostring(#books))
+            if #books < 2 then
+                state.ok = false
+                P("FAIL finished needs at least two seeded books")
+                return
+            end
+            local function clone(b, extra)
+                local c = {}
+                for k, v in pairs(b) do c[k] = v end
+                for k, v in pairs(extra or {}) do c[k] = v end
+                return c
+            end
+            local first = clone(books[1], {
+                series = "Probe Series", series_index = 1,
+                status = "complete", pages = 320, rating = 4,
+            })
+            local second = clone(books[2], {
+                series = "Probe Series", series_index = 2, status = "new",
+            })
+            local all = { first, second }
+            for i = 3, #books do all[#all + 1] = books[i] end
+            plugin:showBookFinished(first, V(), {
+                stats = { total_time = 26700, pages_read = 320, total_pages = 320 },
+                all_books = all,
+                next_book = second,
+                want = {},
+            })
+        end)
+        q(1.2, function()
+            local stack = UIManager._window_stack or {}
+            local top = stack[#stack] and stack[#stack].widget
+            local name = top and top.name or "?"
+            P("finished top", tostring(name), "stack", stackLine())
+            local heading = findAnywhere("Finished!")
+            local cta = findAnywhere("Start Next")
+            P("finished texts", tostring(heading), tostring(cta))
+            if name ~= "library_finished_dialog" or not heading or not cta then
+                state.ok = false
+                P("FAIL finished dialog is not showing")
+                return
+            end
+            P("PASS finished dialog")
+            shot("finished-dialog")
+        end)
+    end)
+end
+
 scenarios.returnmenu = function()
     whenLibrary(function()
         q(0.3, function()

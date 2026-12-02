@@ -57,6 +57,7 @@ local DEFAULTS = {
     debounce_ms = 150,
     barely_threshold = 0.10,    -- "Barely started" when chapters are unknown: below this fraction
     series_skip_finished = true, -- Next in series skips books already finished
+    show_book_finished = true,  -- "Book Finished" celebration when a book is finished (libraryfinished.lua)
     reader_tab = true,          -- a Library tab (book icon) in the reader's top menu bar
     rounded_keyboard = true,    -- "Rounded keyboard in search": softer keys for the search bar only
     use_koreader_keyboard = false, -- "Use KOReader's keyboard": stock InputDialog for the search bar
@@ -1988,6 +1989,111 @@ function Library:setReadingStatus(book, status, view)
     if view and view.refreshData then view:refreshData() end
 end
 
+--- The summary table KOReader keeps for a book ({} when none yet), and
+-- the handle saveSummary wants: the DocSettings when the book has been
+-- opened, the file path otherwise. Same pattern as setReadingStatus.
+function Library:bookSummary(book)
+    local file = Core.openPath(book)
+    local BookList = require("ui/widget/booklist")
+    local handle = file
+    local summary = {}
+    if BookList.hasBookBeenOpened and BookList.hasBookBeenOpened(file) and BookList.getDocSettings then
+        handle = BookList.getDocSettings(file)
+        if handle.readSetting then
+            local existing = handle:readSetting("summary")
+            if type(existing) == "table" then summary = existing end
+        end
+    end
+    return summary, handle, file
+end
+
+--- Persist a 1-5 star rating (0 clears it) in the book's summary,
+-- preserving summary.status and summary.note.
+function Library:setBookRating(book, rating, view)
+    if not book or type(book.path) ~= "string" then return end
+    rating = math.floor(tonumber(rating) or 0)
+    if rating < 0 then rating = 0 end
+    if rating > 5 then rating = 5 end
+    local summary, handle, file = self:bookSummary(book)
+    summary.rating = rating > 0 and rating or nil
+    filemanagerutil.saveSummary(handle, summary)
+    local BookList = require("ui/widget/booklist")
+    if BookList.setBookInfoCacheProperty then
+        BookList.setBookInfoCacheProperty(file, "rating", summary.rating)
+    end
+    if BookList.resetBookInfoCache then BookList.resetBookInfoCache(file) end
+    book.rating = rating
+    if shared.index and shared.index.refreshBook then
+        pcall(shared.index.refreshBook, shared.index, file)
+    end
+    if view and view.refreshData then view:refreshData() end
+end
+
+--- Show the "Book Finished" celebration card for `book`.
+-- `view` is the Library when shown from there; nil from the reader.
+-- opts.stats / opts.next_book / opts.want override the gathered inputs
+-- (the emulator probe passes them for a deterministic card).
+function Library:showBookFinished(book, view, opts)
+    if not book or type(book.path) ~= "string" then return nil end
+    opts = opts or {}
+    local Finished = require("libraryfinished")
+    local summary = self:bookSummary(book)
+    if summary and tonumber(summary.rating) then book.rating = tonumber(summary.rating) end
+
+    local all = opts.all_books or (shared.index and shared.index.books)
+        or (view and view.all_books) or {}
+    local want = opts.want
+    if not want then
+        want = {}
+        for _, b in ipairs(all) do
+            if b.path ~= book.path and self:inWantToRead(b.path) then want[#want + 1] = b end
+        end
+    end
+    local nxt = opts.next_book
+    if not nxt and self.ui and self.ui.document then
+        local ok, target = pcall(self.seriesTarget, self, 1)
+        if ok then nxt = target end
+    end
+    local model = Finished.buildModel(book, opts.stats, all, want, nxt)
+
+    local Covers = require("librarycovers")
+    local Tiles = require("librarytile")
+    local dialog
+    dialog = Finished.newDialog{
+        model = model,
+        covers = (view and view.covers) or { store = Covers.getStore(), bim = self:getBIM() },
+        cover_cache = (view and view.cover_cache) or Tiles.newCoverCache(4),
+        on_rate = function(rating) self:setBookRating(book, rating, view) end,
+        on_start_next = function(next_book)
+            self:closeOverLibrary(dialog, view)
+            UIManager:nextTick(function() self:openBook(Core.openPath(next_book), view) end)
+        end,
+        on_open = function(next_book)
+            self:closeOverLibrary(dialog, view)
+            UIManager:nextTick(function() self:openBook(Core.openPath(next_book), view) end)
+        end,
+        on_return = function()
+            self:closeOverLibrary(dialog, view)
+            if not view then
+                UIManager:nextTick(function() self:onShowLibrary() end)
+            end
+        end,
+        on_close = function() self:closeOverLibrary(dialog, view) end,
+    }
+    self:showOverLibrary(dialog, view, "full")
+    return dialog
+end
+
+--- KOReader says the reader reached the end of the book: mark it
+-- complete and celebrate (unless the celebration is turned off).
+function Library:onEndOfBook()
+    local book = self:currentBook()
+    if not book then return end
+    self:setReadingStatus(book, "complete")
+    if self.settings.show_book_finished == false then return end
+    return self:showBookFinished(book) and true or nil
+end
+
 --- Open a Genres, Collections, Series or Authors shelf. From inside a book
 -- this closes it and opens the Library on that shelf.
 function Library:openShelf(kind, name, view)
@@ -3789,6 +3895,15 @@ function Library:addToMainMenu(menu_items)
             self:yearlyGoalMenu(),
             self:afterCloseMenu(),
             self:onStartupMenu(),
+            {
+                text = _("Book finished celebration"),
+                help_text = _("Show a celebration card with your reading time, pages and pace, a star rating and the next book in the series when you finish a book. The book is marked finished either way."),
+                checked_func = function() return self.settings.show_book_finished ~= false end,
+                callback = function()
+                    self.settings.show_book_finished = self.settings.show_book_finished == false
+                    self:saveSettings()
+                end,
+            },
             {
                 text_func = function()
                     return T(_("Library folder: %1"), BD.dirpath(filemanagerutil.abbreviate(self:getRoot())))
