@@ -19,7 +19,7 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 
 scenario="${1:-}"
 if [[ -z "$scenario" || "$scenario" == "-h" || "$scenario" == "--help" ]]; then
-    echo "usage: tools/emulator/shoot.sh <smoke|footer|az|aznav|toptap|status|widgets|accordion|recently|shelf|bubble|menu|filters|brightness|startwith|controls|gestures|gesturemenu|update|menuclose|gallery|readme|closebook|returnmenu|readinglog|highlights>" >&2
+    echo "usage: tools/emulator/shoot.sh <smoke|footer|az|aznav|toptap|status|widgets|accordion|recently|shelf|bubble|menu|filters|brightness|startwith|controls|gestures|gesturemenu|update|menuclose|gallery|readme|closebook|returnmenu|readinglog|theme|finished|transfer|highlights>" >&2
     echo "  EMU_OUT     output directory (default: emulator-out/<scenario>)" >&2
     echo "  EMU_PLUGIN  library.koplugin to copy (default: ./library.koplugin)" >&2
     echo "  EMU_COUNT   books in the seeded library (default: 200)" >&2
@@ -28,7 +28,7 @@ if [[ -z "$scenario" || "$scenario" == "-h" || "$scenario" == "--help" ]]; then
     exit 2
 fi
 case "$scenario" in
-    smoke|footer|az|aznav|toptap|status|widgets|accordion|recently|shelf|bubble|menu|filters|brightness|startwith|controls|gestures|gesturemenu|update|menuclose|azcolumn|azshort|footerbook|footerempty|coveronly|badges|gesturepages|gallery|readme|closebook|returnmenu|readinglog|highlights) ;;
+    smoke|footer|az|aznav|toptap|status|widgets|accordion|recently|shelf|bubble|menu|filters|brightness|startwith|controls|gestures|gesturemenu|update|menuclose|azcolumn|azshort|footerbook|footerempty|coveronly|badges|gesturepages|gallery|readme|closebook|returnmenu|readinglog|theme|finished|transfer|highlights) ;;
     *) echo "unknown scenario: $scenario" >&2; exit 2 ;;
 esac
 
@@ -173,6 +173,8 @@ def check(name, required):
 
 if scenario == "smoke":
     check("smoke-library.png", True)
+elif scenario == "finished":
+    check("finished-dialog.png", True)
 elif scenario == "footer":
     check("footer-page-label.png", True)
     check("footer-go-to-page.png", True)
@@ -199,6 +201,9 @@ elif scenario == "status":
         check(n + ".png", True)
 elif scenario == "aznav":
     for n in ("aznav-compact", "aznav-authors", "aznav-grid", "aznav-series", "aznav-compact2", "aznav-last-read"):
+        check(n + ".png", True)
+elif scenario == "theme":
+    for n in ("theme-colorsoft", "theme-mono"):
         check(n + ".png", True)
 else:
     expected = {
@@ -236,6 +241,7 @@ else:
             "13-details-card.png", "14-details-card-none.png", "17-books-status-off.png",
             "12-reader-menu-library.png",
         ],
+        "transfer": ["transfer-qr.png"],
     }
     if scenario == "readme":
         names = []
