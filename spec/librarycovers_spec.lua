@@ -91,6 +91,69 @@ describe("covers: cache key", function()
     end)
 end)
 
+describe("covers: vivid profile cache keys", function()
+    it("versions keys by profile and leaves off unchanged", function()
+        local b = book("/b/x.epub", 1700000000, 12345)
+        eq(Covers.keyFor(b), Covers.key(b))
+        eq(Covers.keyFor(b, nil), Covers.key(b))
+        eq(Covers.keyFor(b, "off"), Covers.key(b))
+        eq(Covers.keyFor(b, "subtle"), Covers.key(b) .. "-v1")
+        eq(Covers.keyFor(b, "vivid"), Covers.key(b) .. "-v2")
+        eq(Covers.keyFor(b, "bogus"), Covers.key(b))
+        eq(Covers.profileSuffix("subtle"), "-v1")
+        eq(Covers.profileSuffix("vivid"), "-v2")
+        eq(Covers.profileSuffix("off"), "")
+    end)
+    it("parses profile-versioned file names", function()
+        local b = book("/b/x.epub")
+        local key, ext = Covers.parseName(Covers.keyFor(b, "subtle") .. ".jpg")
+        eq(key, Covers.keyFor(b, "subtle")); eq(ext, "jpg")
+        eq(select(1, Covers.parseName(Covers.keyFor(b, "vivid") .. ".none")), Covers.keyFor(b, "vivid"))
+        eq(Covers.hashOf(Covers.keyFor(b, "vivid")), Covers.hash("/b/x.epub"))
+    end)
+    it("queues and stores under the profile key, apart from the plain one", function()
+        local fs = fakeFS()
+        local b = book("/books/Emma.epub")
+        local items = Covers.order({ b }, nil, nil, "subtle")
+        eq(items[1].key, Covers.keyFor(b, "subtle"))
+        fs.write(QUEUE, Covers.encodeQueue(items))
+        local stats = Covers.work{
+            fs = fs, dir = DIR, queue = QUEUE,
+            extract = function() return "emma" end,
+            save = function(cover, tmp) fs.write(tmp, "JPEG:" .. cover); return true end,
+        }
+        eq(stats.done, 1)
+        local plain = Covers.newStore(DIR, fs)
+        eq(plain:state(b), nil, "plain store must not see the boosted thumbnail")
+        local boosted = Covers.newStore(DIR, fs, "subtle")
+        eq(boosted:state(b), "cover")
+        eq(boosted:key(b), Covers.keyFor(b, "subtle"))
+        local vivid = Covers.newStore(DIR, fs, "vivid")
+        eq(vivid:state(b), nil, "vivid is a different cache entry again")
+    end)
+    it("samples a cover accent and memoises it", function()
+        Covers.clearAccentCache()
+        local pixels = {}
+        for y = 1, 8 do
+            pixels[y] = {}
+            for x = 1, 8 do pixels[y][x] = { 31, 95, 107 } end
+        end
+        local bb = {}
+        bb.getWidth = function() return 8 end
+        bb.getHeight = function() return 8 end
+        bb.getPixel = function(_, x, y)
+            local p = pixels[y + 1][x + 1]
+            return p[1], p[2], p[3]
+        end
+        local accent = Covers.sampleAccent(bb, "accent-test-key")
+        eq(accent, "#1F5F6B")
+        pixels[1][1] = { 200, 30, 30 } -- the memo wins over new pixels
+        eq(Covers.sampleAccent(bb, "accent-test-key"), "#1F5F6B")
+        Covers.clearAccentCache()
+        eq(Covers.sampleAccent(nil, "accent-test-key"), nil)
+    end)
+end)
+
 describe("covers: thumbnail size", function()
     it("is the cover box of a tile at 3 columns", function()
         -- Kindle Colorsoft: 1264 px wide; gap and padding as on the device

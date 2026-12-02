@@ -13,7 +13,15 @@ local InputContainer = require("ui/widget/container/inputcontainer")
 local TextWidget = require("ui/widget/textwidget")
 local UIManager = require("ui/uimanager")
 local Core = require("librarycore")
+local Theme = require("librarytheme")
 local Screen = Device.screen
+
+-- The A–Z bubble / active letter accent: palette accent on colour
+-- screens, the original black otherwise.
+local function accentOr(fallback)
+    local t = Theme.current()
+    return Theme.colorOr(t, t.accent, fallback)
+end
 
 local C = Blitbuffer
 
@@ -181,11 +189,11 @@ function Scrubber:paintStrip(bb, x, y)
             local fg = on and C.COLOR_BLACK or C.COLOR_GRAY_6
             local box_w = math.max(1, glyph_w - 4)
             if hot then
-                bg = on and C.COLOR_BLACK or C.COLOR_GRAY_8
+                bg = on and accentOr(C.COLOR_BLACK) or C.COLOR_GRAY_8
                 fg = C.COLOR_WHITE
                 local pad = math.max(1, math.floor(sh * 0.08))
                 local box_h = math.max(1, sh - 2 * pad)
-                bb:paintRoundedRect(glyph_x + 2, sy + pad, box_w, box_h, bg,
+                Theme.paintRoundedRect(bb, glyph_x + 2, sy + pad, box_w, box_h, bg,
                     math.min(math.floor(sh / 2), math.floor(box_w / 2), math.floor(box_h / 2)))
             end
             local widget, sz = textSize(face, letter, true, fg, hot and bg or C.COLOR_WHITE)
@@ -196,7 +204,7 @@ function Scrubber:paintStrip(bb, x, y)
             if not hot and letter == self.anchor and on then
                 local mark_w = math.max(4, math.floor((sz.w or 0) * 0.7))
                 local mx = glyph_x + math.floor((glyph_w - mark_w) / 2)
-                bb:paintRect(mx, ty + (sz.h or 0) - 1, mark_w, math.max(1, math.floor(sh * 0.08)), C.COLOR_BLACK)
+                Theme.paintRect(bb, mx, ty + (sz.h or 0) - 1, mark_w, math.max(1, math.floor(sh * 0.08)), accentOr(C.COLOR_BLACK))
             end
         end
     end
@@ -210,7 +218,7 @@ function Scrubber:paintBubble(bb)
     bb:paintRoundedRect(r.x, r.y, r.w, r.h, C.COLOR_WHITE, radius)
     local border = math.max(3, math.floor(r.w * 0.025))
     if bb.paintBorder then
-        bb:paintBorder(r.x, r.y, r.w, r.h, border, C.COLOR_BLACK, radius)
+        Theme.paintBorder(bb, r.x, r.y, r.w, r.h, border, accentOr(C.COLOR_BLACK), radius)
     end
     local on = self:active(letter)
     local face = Font:getFace("cfont", self:nominalSize(math.floor(r.h * 0.52), 32, 96))

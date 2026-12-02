@@ -15,6 +15,9 @@ Widgets.CHOICES = {
     { kind = "continue", label = "Continue Reading" },
     { kind = "favorites", label = "Favorites" },
     { kind = "added", label = "Recently added" },
+    { kind = "next_in_series", label = "Next in series" },
+    { kind = "finish_tonight", label = "Finish tonight" },
+    { kind = "dusty", label = "Dusty shelf" },
     { kind = "series", label = "A series", pick = true },
     { kind = "collection", label = "A collection", pick = true },
     { kind = "folder", label = "A folder", pick = true },
@@ -109,6 +112,9 @@ function Widgets.label(spec)
     if spec.kind == "continue" then return "Continue Reading" end
     if spec.kind == "favorites" then return "Favorites" end
     if spec.kind == "added" then return "Recently added" end
+    if spec.kind == "next_in_series" then return "Next in series" end
+    if spec.kind == "finish_tonight" then return "Finish tonight" end
+    if spec.kind == "dusty" then return "Dusty shelf" end
     if spec.kind == "series" then return spec.name or "Series" end
     if spec.kind == "collection" then return spec.name or "Collection" end
     if spec.kind == "folder" then
@@ -137,6 +143,9 @@ function Widgets.books(spec, ctx)
     -- Newest file first. modification is the file mtime, the same clock
     -- the Date added sort uses.
     if spec.kind == "added" then return Core.sortBooks(ctx.all or {}, "added") end
+    if spec.kind == "next_in_series" then return Widgets.nextInSeries(ctx.all or {}) end
+    if spec.kind == "finish_tonight" then return Widgets.finishTonight(ctx.all or {}) end
+    if spec.kind == "dusty" then return Widgets.dustyShelf(ctx.all or {}, ctx.now) end
     if spec.kind == "series" then return byName(ctx.series, spec.name) end
     if spec.kind == "collection" then return byName(ctx.collections, spec.name) end
     if spec.kind == "folder" then
@@ -153,6 +162,100 @@ function Widgets.books(spec, ctx)
         return out
     end
     return {}
+end
+
+----------------------------------------------------------------------------
+-- Smart discovery (v0.10.0): shelves picked from the books themselves.
+----------------------------------------------------------------------------
+
+local function isUnread(book)
+    if type(book) ~= "table" then return false end
+    if book.status == "complete" or book.status == "reading" then return false end
+    local pct = tonumber(book.percent)
+    return not (pct and pct > 0)
+end
+
+local function startedOrFinished(book)
+    if type(book) ~= "table" then return false end
+    if book.status == "complete" or book.status == "reading" then return true end
+    local pct = tonumber(book.percent)
+    return pct ~= nil and pct > 0
+end
+
+--- The first unread volume of every series where an earlier volume is
+-- started or finished: "you liked book 1, book 2 is waiting". One book
+-- per series, in reading order inside the series; the shelf itself is
+-- ordered by series name, then volume. A series nobody has started, and
+-- a series that is finished to the end, contribute nothing.
+function Widgets.nextInSeries(books)
+    local by_series = {}
+    for _, book in ipairs(books or {}) do
+        if type(book) == "table" and type(book.series) == "string" and book.series ~= "" then
+            local list = by_series[book.series]
+            if not list then list = {}; by_series[book.series] = list end
+            list[#list + 1] = book
+        end
+    end
+    local out = {}
+    for _, list in pairs(by_series) do
+        local ordered = Core.seriesOrder(list)
+        local seen_started = false
+        for _, book in ipairs(ordered) do
+            if seen_started and isUnread(book) then
+                out[#out + 1] = book
+                break
+            end
+            if startedOrFinished(book) then seen_started = true end
+        end
+    end
+    table.sort(out, function(a, b)
+        if a.series ~= b.series then return a.series < b.series end
+        local ai, bi = tonumber(a.series_index) or 0, tonumber(b.series_index) or 0
+        if ai ~= bi then return ai < bi end
+        return (a.path or "") < (b.path or "")
+    end)
+    return out
+end
+
+--- In-progress books that can be finished tonight: reading now, with a
+-- known time left of at most two hours. Soonest finish first.
+function Widgets.finishTonight(books)
+    local out = {}
+    for _, book in ipairs(books or {}) do
+        if type(book) == "table" and book.status == "reading" then
+            local left = tonumber(book.time_left)
+            if left and left > 0 and left <= 7200 then out[#out + 1] = book end
+        end
+    end
+    table.sort(out, function(a, b)
+        local al, bl = tonumber(a.time_left) or 0, tonumber(b.time_left) or 0
+        if al ~= bl then return al < bl end
+        return (a.path or "") < (b.path or "")
+    end)
+    return out
+end
+
+Widgets.DUSTY_DAYS = 30
+
+--- In-progress books untouched for more than DUSTY_DAYS days: started,
+-- then left on the shelf. Oldest-opened first, so the most forgotten
+-- book leads. `now` is seconds since the epoch (passed in for tests).
+function Widgets.dustyShelf(books, now)
+    now = tonumber(now) or os.time()
+    local cutoff = now - Widgets.DUSTY_DAYS * 86400
+    local out = {}
+    for _, book in ipairs(books or {}) do
+        if type(book) == "table" and book.status == "reading" then
+            local opened = tonumber(book.last_opened)
+            if opened and opened > 0 and opened < cutoff then out[#out + 1] = book end
+        end
+    end
+    table.sort(out, function(a, b)
+        local ao, bo = tonumber(a.last_opened) or 0, tonumber(b.last_opened) or 0
+        if ao ~= bo then return ao < bo end
+        return (a.path or "") < (b.path or "")
+    end)
+    return out
 end
 
 --- Replace slot `index` (1 or 2). "none" removes it and closes the gap.

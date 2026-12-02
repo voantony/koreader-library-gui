@@ -3853,7 +3853,7 @@ function LibraryView:scheduleBuiltinExtraction()
         local b = it.path and it or it.cover_book
         if b then rest[#rest + 1] = b end
     end
-    local items = Covers.order(self.pending_covers, rest, function(b) return store:state(b) ~= nil end)
+    local items = Covers.order(self.pending_covers, rest, function(b) return store:state(b) ~= nil end, store and store.profile)
     if #items == 0 then return end
     -- Same work at the head of the queue as last time: nothing to rewrite.
     local sig = items[1].key .. "|" .. #items

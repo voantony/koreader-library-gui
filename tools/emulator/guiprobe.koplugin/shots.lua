@@ -2047,6 +2047,35 @@ scenarios.finished = function()
     end)
 end
 
+-- v0.9.0 theme comparison: the same library under the Colorsoft palette
+-- and under Monochrome. The emulator device reports a B&W screen, so the
+-- scenario claims a colour screen first (the SDL framebuffer is colour).
+scenarios.theme = function()
+    whenLibrary(function()
+        q(0.4, function()
+            dismissNotices()
+            Screen.isColorScreen = function() return true end
+            local plugin = lib()
+            plugin.settings.theme_mode = "color"
+            plugin.settings.theme_palette = "colorsoft"
+            plugin.settings.cover_vivid = "subtle"
+            plugin:saveSettings()
+            local view = V()
+            if view and view.refreshBody then view:refreshBody(true) end
+        end)
+        q(0.8, function() shot("theme-colorsoft") end)
+        q(0.4, function()
+            local plugin = lib()
+            plugin.settings.theme_mode = "mono"
+            plugin.settings.theme_palette = "mono"
+            plugin:saveSettings()
+            local view = V()
+            if view and view.refreshBody then view:refreshBody(true) end
+        end)
+        q(0.8, function() shot("theme-mono") end)
+    end)
+end
+
 scenarios.returnmenu = function()
     whenLibrary(function()
         q(0.3, function()
