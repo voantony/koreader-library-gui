@@ -2347,5 +2347,53 @@ scenarios.azstyle = function()
     end)
 end
 
+scenarios.minimal = function()
+    whenLibrary(function()
+        q(0.4, function()
+            dismissNotices()
+            local plugin = lib()
+            local view = home{ tab = "books", sort = "title", filter = "all" }
+            if plugin and not require("librarycore").libraryOnlyMode(plugin.settings) then
+                plugin:toggleLibraryOnlyMode(view)
+            end
+        end)
+        q(0.8, function()
+            shot("minimal-library")
+            local view = V()
+            local book
+            for _, b in ipairs(view.sorted or {}) do
+                if b.path and b.path:match("%.epub$") then book = b; break end
+            end
+            book = book or view.sorted[1]
+            lib():openBook(book.path, view)
+        end)
+        local tries = 0
+        local function waitReader()
+            tries = tries + 1
+            local ui = RUI()
+            if ui and ui.document and ui.menu then return end
+            if tries > 30 then state.ok = false; P("FAIL reader did not open"); return end
+            again(1, waitReader)
+        end
+        q(1, waitReader)
+        q(1.2, function()
+            local ui = RUI()
+            -- Tap top-right of page: in Library view only mode this opens KOReader's stock menu (main ☰ tab)
+            ui.menu:onTapShowMenu({ ges = "tap", pos = Geom:new{ x = 1100, y = 40, w = 0, h = 0 } })
+        end)
+        q(1.0, function()
+            local exit_item = findAnywhere("Exit")
+            P("minimal reader menu exit visible", tostring(exit_item), "stack", stackLine())
+            if not exit_item then
+                state.ok = false
+                P("FAIL Exit not visible on page 1 of stock main menu")
+            else
+                P("PASS minimal mode stock menu")
+            end
+            shot("minimal-reader-menu")
+        end)
+    end)
+end
+
 return scenarios
 end

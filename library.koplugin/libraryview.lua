@@ -101,6 +101,7 @@ local LibraryView = InputContainer:extend{
     widget_covers = "compact", -- "compact" (120px cap) | "fill" (#12)
     az_layout = "one",      -- "one" | "auto" | "split" (#14)
     az_style = "bold",      -- "bold" | "regular" | "small"
+    library_only = false,   -- true: hide Reading Log header shortcut & extra UI mods
     letter_keeps_shelf = false, -- a letter tap collapses an expanded shelf unless this is on (#15)
     tab_row = "top",        -- "top" under the search bar, or "bottom" under the footer (#17)
     layout_button = "classic", -- "classic" four-step cycle | "layouts" grid/list/list2 (#13)
@@ -382,12 +383,12 @@ function LibraryView:buildSearchRow(text)
     local gap = Size.padding.large
     local status_w = self:measureStatusSlot()
     self._status_slot_w = status_w
-    -- "Log" sits in front of the search field. Its width is reserved so the
-    -- field does not jump, and it stays up whether or not statistics exist.
-    local log_w = self:readingLogButtonWidth()
+    -- "Log" sits in front of the search field unless Library view only is on.
+    local show_log = not self.library_only
+    local log_w = show_log and self:readingLogButtonWidth() or 0
     self._log_button_w = log_w
     local field_w = self.width - 2 * margin - status_w - (status_w > 0 and gap or 0)
-        - log_w - Size.padding.default
+        - (show_log and (log_w + Size.padding.default) or 0)
     if field_w < Screen:scaleBySize(140) then field_w = Screen:scaleBySize(140) end
     -- What this row will show: what was passed, what the old box held, or
     -- nothing yet. The clear button is always in the row (issue #6). Showing
@@ -845,12 +846,12 @@ end
 
 function LibraryView:assembleHeader()
     local margin = self._header_margin or (Size.margin.default + Size.padding.default)
-    local row = {
-        align = "center",
-        self:readingLogHeaderButton(),
-        HorizontalSpan:new{ width = Size.padding.default },
-        self.search_field,
-    }
+    local row = { align = "center" }
+    if not self.library_only then
+        row[#row + 1] = self:readingLogHeaderButton()
+        row[#row + 1] = HorizontalSpan:new{ width = Size.padding.default }
+    end
+    row[#row + 1] = self.search_field
     local status = self:buildStatusWidget()
     if status then
         row[#row + 1] = HorizontalSpan:new{ width = Size.padding.large }
@@ -3807,6 +3808,13 @@ end
 
 function LibraryView:setAzStyle(style)
     self.az_style = Core.azStyle({ az_style = style })
+    self:refreshBody(true)
+end
+
+function LibraryView:setLibraryOnly(on)
+    self.library_only = on and true or false
+    if self.cover_cache and self.cover_cache.clear then self.cover_cache:clear() end
+    self:buildSearchRow()
     self:refreshBody(true)
 end
 

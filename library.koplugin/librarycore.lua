@@ -2338,6 +2338,29 @@ function Core.placeMenuButton(buttons, id, before, enabled)
     return buttons
 end
 
+--- Remove every occurrence of `id` from a KOReader menu order list.
+function Core.removeMenuItem(list, id)
+    if type(list) ~= "table" then return list end
+    for i = #list, 1, -1 do
+        if list[i] == id then table.remove(list, i) end
+    end
+    return list
+end
+
+--- True when the user enabled "Library view only" (disables reader UI mods,
+-- Colorsoft skinning, Controls panel, Reading Log shortcuts, Book Finished
+-- modal, Sleep Screen Studio, and moves menu entries out of stock ☰ into
+-- Tools -> More tools while keeping the Library icon in the top bar).
+function Core.libraryOnlyMode(settings)
+    return type(settings) == "table" and settings.library_only_mode == true
+end
+
+--- True when Library menu entries should live under Tools -> More tools
+-- instead of KOReader's stock ☰ (main) menu, keeping Exit on page 1.
+function Core.menuInTools(settings)
+    return type(settings) == "table" and (settings.menu_in_tools == true or settings.library_only_mode == true)
+end
+
 ----------------------------------------------------------------------------
 -- Sleep screen: cover of the last book (KOReader's own "cover" screensaver)
 ----------------------------------------------------------------------------

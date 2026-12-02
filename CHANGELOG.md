@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 1.0.2 (2026-12-02)
+
+- **Library view only mode.** One master toggle (in the Library's ☰ menu and under ☰ → Library / Tools → More tools → Library) for users who want only the clean, metadata-based Library view without any broader KOReader UI skinning or reader overrides. Turning it on keeps the **Library book icon** in KOReader's stock top menu bar, moves all plugin menu items out of stock **☰** into **Tools → More tools → Library** (so **Exit** stays on page 1), switches the Library view to stock monochrome grayscale without Cover Vivid Boost, hides the header `Log` button and Reading Log home redirect, and leaves KOReader's stock top tap, reader status bar, Controls panel, Book Finished modal, and sleep screen completely untouched — all non-destructively so toggling it off restores your saved choices.
+- **Put Library menu in Tools → More tools.** Independent toggle (auto-enabled in Library view only mode) that moves the Library submenu and reader shortcuts out of KOReader's stock **☰** menu into **Tools → More tools**, keeping **Exit** on page 1 even when using all v1.0 features. Thanks to r/koreader community feedback.
+
 ## 1.0.1 (2026-12-02)
 
 - **A–Z strip letter style (Bold / Regular / Small).** In the Library's ☰ → **A–Z** dialog and under ☰ → Library → **A–Z letters**. **Bold** (the default) keeps the original look; **Regular** drops the bold weight; **Small** uses a smaller, non-bold face while keeping the exact same wide touch target for tapping and dragging. Existing settings stay on Bold until you switch. Thanks to r/koreader community feedback.
