@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 1.0.1 (2026-12-02)
+
+- **A–Z strip letter style (Bold / Regular / Small).** In the Library's ☰ → **A–Z** dialog and under ☰ → Library → **A–Z letters**. **Bold** (the default) keeps the original look; **Regular** drops the bold weight; **Small** uses a smaller, non-bold face while keeping the exact same wide touch target for tapping and dragging. Existing settings stay on Bold until you switch. Thanks to r/koreader community feedback.
+
 ## 1.0.0 (2026-12-02)
 
 Colorsoft / Kaleido 3 Reading OS release — seven major pillars built on top of KOReader while keeping monochrome e-ink screens and v0.8.1 settings fully intact.

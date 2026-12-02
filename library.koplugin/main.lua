@@ -174,6 +174,12 @@ local AZ_LAYOUT_LABEL = {
     split = _("Always split"),
 }
 
+local AZ_STYLE_LABEL = {
+    bold = _("Bold"),
+    regular = _("Regular"),
+    small = _("Small"),
+}
+
 function Library:applyAzLayout(mode, view)
     mode = Core.azLayout({ az_layout = mode })
     self.settings.az_layout = mode
@@ -182,15 +188,32 @@ function Library:applyAzLayout(mode, view)
     if target and target.setAzLayout then target:setAzLayout(mode) end
 end
 
+function Library:applyAzStyle(style, view)
+    style = Core.azStyle({ az_style = style })
+    self.settings.az_style = style
+    self:saveSettings()
+    local target = view or shared.view
+    if target and target.setAzStyle then target:setAzStyle(style) end
+end
+
 function Library:showAzLayoutDialog(view)
     local rows = {}
     local dialog
     for _, id in ipairs({ "one", "auto", "split" }) do
         rows[#rows + 1] = {{
-            text = (Core.azLayout(self.settings) == id and "✓ " or "") .. AZ_LAYOUT_LABEL[id],
+            text = (Core.azLayout(self.settings) == id and "✓ " or "") .. _("Layout: ") .. AZ_LAYOUT_LABEL[id],
             callback = function()
                 self:closeOverLibrary(dialog, view)
                 self:applyAzLayout(id, view)
+            end,
+        }}
+    end
+    for _, id in ipairs(Core.AZ_STYLES) do
+        rows[#rows + 1] = {{
+            text = (Core.azStyle(self.settings) == id and "✓ " or "") .. _("Letters: ") .. AZ_STYLE_LABEL[id],
+            callback = function()
+                self:closeOverLibrary(dialog, view)
+                self:applyAzStyle(id, view)
             end,
         }}
     end
@@ -1219,6 +1242,7 @@ function Library:newView()
         show_scrubber = Core.showScrubber(self.settings),
         filter_expands = Core.filterExpands(self.settings),
         az_layout = Core.azLayout(self.settings),
+        az_style = Core.azStyle(self.settings),
         letter_keeps_shelf = Core.letterKeepsShelf(self.settings),
         tab_row = Core.tabRow(self.settings.tab_row),
         fuzzy_search = Core.fuzzySearch(self.settings),
@@ -4528,6 +4552,23 @@ function Library:addToMainMenu(menu_items)
                     { text = _("Always split"), radio = true,
                         checked_func = function() return Core.azLayout(self.settings) == "split" end,
                         callback = function() self:applyAzLayout("split") end },
+                },
+            },
+            {
+                text_func = function()
+                    return T(_("A–Z letters: %1"), AZ_STYLE_LABEL[Core.azStyle(self.settings)])
+                end,
+                help_text = _("How the letters on the A–Z side strip are drawn. Bold is the original look. Regular removes the bold weight. Small uses a smaller, non-bold face while keeping the same wide touch target."),
+                sub_item_table = {
+                    { text = _("Bold"), radio = true,
+                        checked_func = function() return Core.azStyle(self.settings) == "bold" end,
+                        callback = function() self:applyAzStyle("bold") end },
+                    { text = _("Regular"), radio = true,
+                        checked_func = function() return Core.azStyle(self.settings) == "regular" end,
+                        callback = function() self:applyAzStyle("regular") end },
+                    { text = _("Small"), radio = true,
+                        checked_func = function() return Core.azStyle(self.settings) == "small" end,
+                        callback = function() self:applyAzStyle("small") end },
                 },
             },
             {

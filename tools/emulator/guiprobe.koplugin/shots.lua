@@ -2327,5 +2327,25 @@ scenarios.presets = function()
     end)
 end
 
+scenarios.azstyle = function()
+    whenLibrary(function()
+        q(0.4, function()
+            dismissNotices()
+            local view = home{ tab = "books", sort = "title", filter = "all" }
+            if view then view:setAzStyle("regular") end
+        end)
+        q(0.6, function() shot("azstyle-regular") end)
+        q(0.3, function()
+            local view = V()
+            if view then view:setAzStyle("small") end
+        end)
+        q(0.6, function()
+            shot("azstyle-small")
+            local view = V()
+            if view then view:setAzStyle("bold") end
+        end)
+    end)
+end
+
 return scenarios
 end

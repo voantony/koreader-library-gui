@@ -100,6 +100,7 @@ local LibraryView = InputContainer:extend{
     filter_expands = true, -- a filter hides the widgets unless this is off (#11)
     widget_covers = "compact", -- "compact" (120px cap) | "fill" (#12)
     az_layout = "one",      -- "one" | "auto" | "split" (#14)
+    az_style = "bold",      -- "bold" | "regular" | "small"
     letter_keeps_shelf = false, -- a letter tap collapses an expanded shelf unless this is on (#15)
     tab_row = "top",        -- "top" under the search bar, or "bottom" under the footer (#17)
     layout_button = "classic", -- "classic" four-step cycle | "layouts" grid/list/list2 (#13)
@@ -2928,6 +2929,7 @@ function LibraryView:buildScrubber(items, per_page, mode, width, height, anchor,
         anchor = anchor,
         letters = extra.letters,
         side = extra.side,
+        az_style = self.az_style,
         width = width,
         height = height,
         dpi = self:screenDpi(),
@@ -3800,6 +3802,11 @@ end
 
 function LibraryView:setAzLayout(mode)
     self.az_layout = Core.azLayout({ az_layout = mode })
+    self:refreshBody(true)
+end
+
+function LibraryView:setAzStyle(style)
+    self.az_style = Core.azStyle({ az_style = style })
     self:refreshBody(true)
 end
 
