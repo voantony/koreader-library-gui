@@ -1,0 +1,101 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing git tag to build and publish (e.g. v1.0.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve tag and version
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          TAG="${INPUT_TAG:-$REF_NAME}"
+          VERSION="${TAG#v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.meta.outputs.tag }}
+
+      - name: Install LuaJIT, sqlite3 and zip
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y luajit sqlite3 zip
+
+      - name: Run unit tests
+        run: LUA=luajit make test
+
+      - name: Build release zip
+        run: LUA=luajit VERSION="${{ steps.meta.outputs.version }}" make zip
+
+      - name: Prepare release notes
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          python3 - <<'PY' > dist/gh-notes.md
+          import os, re, pathlib
+
+          version = os.environ["VERSION"]
+          changelog = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
+          m = re.search(rf"^## {re.escape(version)}\b[^\n]*\n(.*?)(?=^## |\Z)", changelog, re.M | re.S)
+          body = m.group(1).strip() if m else f"Release v{version}."
+
+          notes = pathlib.Path("dist/release-notes.txt").read_text(encoding="utf-8")
+          sha = ""
+          req = ""
+          for line in notes.splitlines():
+              if line.startswith("SHA256:"):
+                  sha = line.split(":", 1)[1].strip()
+              elif line.startswith("Requires KOReader:"):
+                  req = line.strip()
+
+          out = [
+              body,
+              "",
+              f"**Kindle zip:** `library.koplugin-v{version}.zip`.",
+              "",
+              f"SHA256: `{sha}`",
+          ]
+          if req:
+              out.append(req)
+          out += [
+              "",
+              "Unzip into `koreader/plugins/`, replacing the old `library.koplugin`, or use ☰ → **Updates** in the Library.",
+          ]
+          print("\n".join(out))
+          PY
+          cat dist/gh-notes.md
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          ZIP="dist/library.koplugin-v${VERSION}.zip"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ZIP" dist/SHA256SUMS --clobber
+            gh release edit "$TAG" --title "$TAG" --draft=false --latest --notes-file dist/gh-notes.md
+          else
+            gh release create "$TAG" "$ZIP" dist/SHA256SUMS \
+              --title "$TAG" \
+              --latest \
+              --notes-file dist/gh-notes.md
+          fi
