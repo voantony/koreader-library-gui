@@ -2193,13 +2193,13 @@ end
 -- Incremental index cache
 ----------------------------------------------------------------------------
 
-Core.CACHE_VERSION = 3
+Core.CACHE_VERSION = 4
 
 --- Reading state kept in the index cache (refreshed when the sidecar changes).
 -- `opened`, `doc_status` and `time_left` ride along so a tile never has to
 -- open a sidecar or the statistics database again.
 Core.STATE_FIELDS = { "sc_mtime", "status", "percent", "pages", "m_start", "m_chap",
-    "opened", "doc_status", "time_left", "open_path", "finished_at" }
+    "opened", "doc_status", "time_left", "open_path", "finished_at", "rating" }
 
 function Core.copyState(to, from)
     for _, k in ipairs(Core.STATE_FIELDS) do to[k] = from[k] end
@@ -2246,7 +2246,7 @@ local CACHED_FIELDS = {
     "size", "modification", "title", "authors", "series", "series_index",
     "keywords", "src", "cal", "uuid", "isbn", "year",
     "sc_mtime", "status", "percent", "pages", "m_start", "m_chap",
-    "opened", "doc_status", "time_left", "open_path", "finished_at",
+    "opened", "doc_status", "time_left", "open_path", "finished_at", "rating",
 }
 
 function Core.toCacheEntries(books)
@@ -3231,6 +3231,45 @@ function Core.detailLines(book, now)
         end
     end
     return lines
+end
+
+--- Toggle a 1..5 star rating: tapping the current star clears to 0.
+function Core.toggleRating(current, tapped)
+    local cur = math.floor(tonumber(current) or 0)
+    if cur < 0 then cur = 0 elseif cur > 5 then cur = 5 end
+    local tap = tonumber(tapped)
+    if not tap then return cur end
+    tap = math.floor(tap)
+    if tap < 1 or tap > 5 then return cur end
+    if tap == cur then return 0 end
+    return tap
+end
+
+--- Compact metadata pills for the editorial Book Details hero:
+-- format (EPUB/PDF...), page count, file size, and last read (omitting raw
+-- filesystem paths from the hero area).
+function Core.detailsMetaPills(book, now)
+    local pills = {}
+    if type(book) ~= "table" then return pills end
+    local ext = type(book.ext) == "string" and book.ext or (type(book.path) == "string" and book.path:match("%.([^./]+)$"))
+    if type(ext) == "string" and ext ~= "" then
+        pills[#pills + 1] = ext:upper()
+    end
+    local pages = tonumber(book.pages)
+    if pages and pages >= 1 then
+        local n = math.floor(pages + 0.5)
+        pills[#pills + 1] = n == 1 and "1 page" or (tostring(n) .. " pages")
+    end
+    if tonumber(book.size) and tonumber(book.size) > 0 then
+        pills[#pills + 1] = Core.formatSize(tonumber(book.size))
+    end
+    local last = Core.shortDate(book.last_opened, now)
+    if last then
+        pills[#pills + 1] = "Last read " .. last
+    elseif book.status == "new" or not book.opened then
+        pills[#pills + 1] = "Unread"
+    end
+    return pills
 end
 
 local HTML_ENTITIES = {

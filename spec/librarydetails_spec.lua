@@ -411,3 +411,62 @@ describe("long-press opens the card, a tap still opens the book", function()
         eq(v:openNamedShelf("authors", "Nobody"), false)
     end)
 end)
+
+describe("editorial book details: star ratings and compact meta pills", function()
+    it("toggles 1-5 star ratings and clears when tapping the active star", function()
+        eq(Core.toggleRating(0, 4), 4)
+        eq(Core.toggleRating(4, 4), 0)
+        eq(Core.toggleRating(4, 2), 2)
+        eq(Core.toggleRating(3, 0), 3)
+        eq(Core.toggleRating(3, 9), 3)
+        eq(Core.toggleRating(nil, 5), 5)
+    end)
+
+    it("formats compact metadata pills without raw filesystem paths", function()
+        local now = os.time{ year = 2026, month = 11, day = 30, hour = 12 }
+        local pills = Core.detailsMetaPills({
+            path = "/mnt/us/documents/Dune.epub",
+            ext = "epub",
+            pages = 412,
+            size = 430080,
+            last_opened = now - 7200,
+            opened = true,
+            status = "reading",
+        }, now)
+        eq(pills[1], "EPUB")
+        eq(pills[2], "412 pages")
+        eq(pills[3], "420.0 KB")
+        eq(pills[4]:find("^Last read "), 1)
+        for _, p in ipairs(pills) do
+            eq(p:find("/mnt/us", 1, true), nil, "raw path must not appear in hero pills")
+        end
+
+        local unread = Core.detailsMetaPills({ path = "/books/a.pdf", status = "new", opened = false }, now)
+        eq(unread[1], "PDF")
+        eq(unread[2], "Unread")
+    end)
+
+    it("caches rating in index entries and reads summary.rating from sidecars", function()
+        eq(Core.CACHE_VERSION, 4)
+        local entries = Core.toCacheEntries({ { path = "/b/dune.epub", rating = 5, status = "complete" } })
+        eq(entries["/b/dune.epub"].rating, 5)
+        local dst = {}
+        Core.copyState(dst, { rating = 4, status = "reading" })
+        eq(dst.rating, 4)
+
+        local Index = require("libraryindex")
+        local idx = Index.new{
+            root = "/b",
+            fs = { attributes = function() return 100 end },
+            docsettings = {
+                findSidecarFile = function() return "/b/dune.sdr/metadata.epub.lua" end,
+                openSettingsFile = function()
+                    return { data = { summary = { status = "complete", rating = 4 }, percent_finished = 1, doc_pages = 300 } }
+                end,
+            },
+        }
+        local book = { path = "/b/dune.epub" }
+        idx:refreshState(book)
+        eq(book.rating, 4)
+    end)
+end)

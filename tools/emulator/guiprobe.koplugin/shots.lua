@@ -2131,6 +2131,63 @@ scenarios.theme = function()
         q(0.8, function() shot("theme-mono") end)
     end)
 end
+scenarios.details = function()
+    whenLibrary(function()
+        q(0.4, function()
+            dismissNotices()
+            Screen.isColorScreen = function() return true end
+            local plugin = lib()
+            plugin.settings.theme_mode = "color"
+            plugin.settings.theme_palette = "colorsoft"
+            plugin:saveSettings()
+            local view = V()
+            local books = (view and view.all_books) or {}
+            local book
+            for _, b in ipairs(books) do
+                if b.status == "reading" and b.percent and b.percent > 0.1 then
+                    book = b
+                    break
+                end
+            end
+            book = book or books[1]
+            if not book then
+                state.ok = false
+                P("FAIL details: no books")
+                return
+            end
+            book.rating = 4
+            -- Ensure its thumbnail is extracted so adaptive cover accent renders.
+            local ok_c, Covers = pcall(require, "librarycovers")
+            if ok_c and Covers and Covers.getStore then
+                local st = Covers.getStore()
+                local BookInfo = require("apps/filemanager/filemanagerbookinfo")
+                local bb = BookInfo:getCoverImage(nil, book.path)
+                if bb then
+                    st:scan()
+                    local key = st:key(book)
+                    bb:writeToFile(st:path(key .. ".jpg"), "jpg", 85)
+                    bb:free()
+                    st:refresh(book)
+                end
+            end
+            plugin:showBookDetails(book, view)
+        end)
+        q(1.2, function()
+            local stack = UIManager._window_stack or {}
+            local top = stack[#stack] and stack[#stack].widget
+            local name = top and top.name or "?"
+            P("details top", tostring(name), "stack", stackLine())
+            if name ~= "LibraryBookDetails" then
+                state.ok = false
+                P("FAIL details card is not showing")
+                return
+            end
+            P("PASS editorial details card")
+            shot("details-card")
+        end)
+    end)
+end
+
 scenarios.returnmenu = function()
     whenLibrary(function()
         q(0.3, function()

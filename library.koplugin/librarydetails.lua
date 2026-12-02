@@ -1,17 +1,25 @@
 --[[--
-Read-only book details card.
+Editorial book details card (v0.9.0, Phase 1B).
 
 Long-press a book, or choose Book details in the reader menu. The same card
 either way. A normal tap still opens the book. Description text is passed in
 already loaded; this module does not scan the library.
 
-Two columns when the screen is wide enough: cover, progress, a large
-Continue (or Open) and genre/collection chips on the left; title, tappable
-authors, series and the description on the right. One column when two do
-not fit. Mark finished / Mark unread, More and Close sit along the bottom.
+Layout:
+  - Rounded outer card matching Controls and the Home screen.
+  - Top hero (2 columns on wide screens, stacked on narrow screens):
+      Left:  cover with soft drop shadow, themed progress bar, and a filled
+             accent pill CTA (Open / Continue).
+      Right: title, accent author/series links, interactive 1–5 star rating,
+             compact metadata pills (format, pages, size, last read), genre &
+             collection chips, and other copies.
+  - Subtle hairline divider.
+  - Full-width synopsis/description pager (tap or vertical swipe; no scrollbar).
+  - Rounded bottom action bar: Want to Read, Mark finished / unread, More, Close.
 
-The description pages with a tap or a vertical swipe. There is no scrollbar.
-Every label is black. Nothing here edits metadata.
+On colour e-ink (Kindle Colorsoft / Kobo Colour), the card samples an adaptive
+accent from the book's cover (clamped for e-ink legibility), falling back to
+the active palette accent; monochrome e-ink stays pure crisp grayscale.
 --]]
 
 local Blitbuffer = require("ffi/blitbuffer")
@@ -33,7 +41,11 @@ local TextWidget = require("ui/widget/textwidget")
 local UIManager = require("ui/uimanager")
 local VerticalGroup = require("ui/widget/verticalgroup")
 local VerticalSpan = require("ui/widget/verticalspan")
+local Widget = require("ui/widget/widget")
 local Core = require("librarycore")
+local Covers = require("librarycovers")
+local Theme = require("librarytheme")
+local Tiles = require("librarytile")
 local _ = require("gettext")
 local T = require("ffi/util").template
 local Screen = Device.screen
@@ -64,28 +76,35 @@ local function hgap(px)
     return HorizontalSpan:new{ width = px }
 end
 
+local ColorLine = Widget:extend{ width = 0, height = 1, color = BLACK }
+function ColorLine:getSize() return Geom:new{ w = self.width, h = self.height } end
+function ColorLine:paintTo(bb, x, y) Theme.paintRect(bb, x, y, self.width, self.height, self.color) end
+
 ----------------------------------------------------------------------------
--- Tappable name (author or series): black text, black underline
+-- Tappable name (author or series): accent text + accent underline
 ----------------------------------------------------------------------------
 
 local Link = InputContainer:extend{
     text = "",
     size = 18,
     italic = false,
+    color = nil,
     max_width = nil,
     on_tap = nil,
 }
 
 function Link:init()
+    local c = self.color or BLACK
     local f = self.italic and face("NotoSans-Italic.ttf", self.size) or face("cfont", self.size)
     local label = TextWidget:new{
-        text = self.text, face = f, fgcolor = BLACK,
+        text = self.text, face = f, fgcolor = c,
         max_width = self.max_width,
     }
     local w = label:getSize().w
-    local rule = LineWidget:new{
-        background = BLACK,
-        dimen = Geom:new{ w = math.max(1, w), h = math.max(1, Size.line.thin) },
+    local rule = ColorLine:new{
+        color = c,
+        width = math.max(1, w),
+        height = math.max(1, Size.line.thin),
     }
     self[1] = VerticalGroup:new{ align = "left", label, rule }
     local s = self[1]:getSize()
@@ -93,6 +112,11 @@ function Link:init()
     self.ges_events = {
         TapLink = { GestureRange:new{ ges = "tap", range = function() return Core.gestureRect(self.dimen) end } },
     }
+end
+
+function Link:paintTo(bb, x, y)
+    self.dimen.x, self.dimen.y = x, y
+    InputContainer.paintTo(self, bb, x, y)
 end
 
 function Link:onTapLink()
@@ -106,18 +130,139 @@ local function plainName(text, size, italic, max_width)
     local f = italic and face("NotoSans-Italic.ttf", size) or face("cfont", size)
     return VerticalGroup:new{
         align = "left",
-        TextWidget:new{ text = text, face = f, fgcolor = BLACK, max_width = max_width },
+        TextWidget:new{ text = text, face = f, fgcolor = Blitbuffer.COLOR_GRAY_3, max_width = max_width },
         VerticalSpan:new{ width = math.max(1, Size.line.thin) },
     }
 end
 
 ----------------------------------------------------------------------------
--- Genre or collection chip. No section heading.
+-- Filled primary CTA pill (Open / Continue) with RGB32 accent fill
 ----------------------------------------------------------------------------
+
+local PrimaryPill = InputContainer:extend{
+    text = "",
+    width = 160,
+    fill = nil,
+    on_tap = nil,
+}
+
+function PrimaryPill:init()
+    local bg = self.fill or BLACK
+    local label = TextWidget:new{
+        text = self.text,
+        face = face("cfont", 20),
+        bold = true,
+        fgcolor = WHITE,
+        bgcolor = bg,
+        max_width = math.max(24, self.width - 2 * Size.padding.large),
+    }
+    local h = math.max(Screen:scaleBySize(44), label:getSize().h + 2 * Size.padding.default + 4)
+    local radius = math.floor(h / 2)
+    self[1] = FrameContainer:new{
+        width = self.width,
+        height = h,
+        padding = 0,
+        margin = 0,
+        bordersize = 0,
+        background = bg,
+        radius = radius,
+        CenterContainer:new{
+            dimen = Geom:new{ w = self.width, h = h },
+            label,
+        },
+    }
+    self.dimen = Geom:new{ x = 0, y = 0, w = self.width, h = h }
+    self.ges_events = {
+        TapCta = { GestureRange:new{ ges = "tap", range = function() return Core.gestureRect(self.dimen) end } },
+    }
+end
+
+function PrimaryPill:paintTo(bb, x, y)
+    self.dimen.x, self.dimen.y = x, y
+    InputContainer.paintTo(self, bb, x, y)
+end
+
+function PrimaryPill:onTapCta()
+    if self.on_tap then self.on_tap() end
+    return true
+end
+
+----------------------------------------------------------------------------
+-- Interactive 1–5 star rating widget
+----------------------------------------------------------------------------
+
+local Star = InputContainer:extend{
+    index = 1,
+    filled = false,
+    fill_color = nil,
+    empty_color = nil,
+    on_tap = nil,
+}
+
+function Star:init()
+    self.label = TextWidget:new{
+        text = self.filled and "\u{2605}" or "\u{2606}",
+        face = face("cfont", 26),
+        fgcolor = self.filled and (self.fill_color or BLACK) or (self.empty_color or Blitbuffer.COLOR_GRAY_7),
+    }
+    self[1] = self.label
+    local s = self.label:getSize()
+    self.dimen = Geom:new{ x = 0, y = 0, w = s.w, h = s.h }
+    self.ges_events = {
+        TapStar = { GestureRange:new{ ges = "tap", range = function() return Core.gestureRect(self.dimen) end } },
+    }
+end
+
+function Star:paintTo(bb, x, y)
+    self.dimen.x, self.dimen.y = x, y
+    InputContainer.paintTo(self, bb, x, y)
+end
+
+function Star:onTapStar()
+    if self.on_tap then self.on_tap(self.index) end
+    return true
+end
+
+function Star:setFilled(filled)
+    self.filled = filled and true or false
+    self.label.fgcolor = self.filled and (self.fill_color or BLACK) or (self.empty_color or Blitbuffer.COLOR_GRAY_7)
+    self.label:setText(self.filled and "\u{2605}" or "\u{2606}")
+end
+
+----------------------------------------------------------------------------
+-- Compact metadata pill (non-tappable) & genre/collection chip (tappable)
+----------------------------------------------------------------------------
+
+local function metaPill(text, bg, max_w)
+    local pad_x = Size.padding.default
+    local pad_y = math.max(3, Size.padding.tiny or 3)
+    local label = TextWidget:new{
+        text = text,
+        face = face("cfont", 13),
+        fgcolor = Blitbuffer.COLOR_GRAY_3,
+        bgcolor = bg,
+        max_width = math.max(24, (max_w or 240) - 2 * pad_x),
+    }
+    local radius = math.floor((label:getSize().h + 2 * pad_y) / 2)
+    return FrameContainer:new{
+        padding = 0,
+        padding_left = pad_x,
+        padding_right = pad_x,
+        padding_top = pad_y,
+        padding_bottom = pad_y,
+        margin = 0,
+        bordersize = 0,
+        background = bg,
+        radius = radius,
+        label,
+    }
+end
 
 local Chip = InputContainer:extend{
     kind = nil,
     name = "",
+    border_color = nil,
+    text_color = nil,
     max_width = nil,
     on_tap = nil,
 }
@@ -127,8 +272,8 @@ function Chip:init()
     local pad_y = Size.padding.small
     local label = TextWidget:new{
         text = self.name,
-        face = face("cfont", 15),
-        fgcolor = BLACK,
+        face = face("cfont", 14),
+        fgcolor = self.text_color or BLACK,
         max_width = math.max(24, (self.max_width or 200) - 2 * pad_x - 4),
     }
     local radius = math.floor((label:getSize().h + 2 * pad_y) / 2)
@@ -139,7 +284,7 @@ function Chip:init()
         padding_top = pad_y,
         padding_bottom = pad_y,
         bordersize = self.plain and 0 or Size.border.thin, -- plain: only this book, nothing to open
-        color = BLACK,
+        color = self.border_color or Blitbuffer.COLOR_GRAY_7,
         background = WHITE,
         radius = radius,
         label,
@@ -150,6 +295,11 @@ function Chip:init()
     self.ges_events = {
         TapChip = { GestureRange:new{ ges = "tap", range = function() return Core.gestureRect(self.dimen) end } },
     }
+end
+
+function Chip:paintTo(bb, x, y)
+    self.dimen.x, self.dimen.y = x, y
+    InputContainer.paintTo(self, bb, x, y)
 end
 
 function Chip:onTapChip()
@@ -185,6 +335,11 @@ function Pager:init()
     self:refreshLabel()
 end
 
+function Pager:paintTo(bb, x, y)
+    self.dimen.x, self.dimen.y = x, y
+    InputContainer.paintTo(self, bb, x, y)
+end
+
 function Pager:pageCount()
     local vis = self.box:getVisLineCount() or 1
     local all = self.box:getAllLineCount() or 1
@@ -201,49 +356,38 @@ end
 
 function Pager:refreshLabel()
     if not self.label then return end
-    local pages = self:pageCount()
-    if pages > 1 then
-        self.label:setText(T(_("%1 / %2"), self:currentPage(), pages))
-    end
+    self.label:setText(string.format("%d / %d", self:currentPage(), self:pageCount()))
 end
 
-function Pager:turn(dir)
-    if dir > 0 then self.box:scrollDown()
-    elseif dir < 0 then self.box:scrollUp()
-    else return end
+function Pager:turn(delta)
+    local cur = self:currentPage()
+    local count = self:pageCount()
+    local target = Core.detailsNextPage(cur, count, delta)
+    if target == cur then return end
+    local vis = self.box:getVisLineCount() or 1
+    self.box:scrollToRatio((target - 1) * vis / math.max(1, self.box:getAllLineCount() or 1))
     self:refreshLabel()
-    if self.dialog then
-        UIManager:setDirty(self.dialog, function() return "ui", self.dimen end)
-    end
-end
-
-function Pager:onSwipePage(_, ges)
-    local pos = ges and ges.pos
-    local dir = Core.descriptionPageTurn({
-        kind = "swipe",
-        direction = ges and ges.direction,
-        x = pos and pos.x,
-        y = pos and pos.y,
-    }, self.dimen)
-    if not dir then return false end
-    self:turn(dir)
-    return true
+    UIManager:setDirty(self.dialog, function() return "ui", Core.gestureRect(self.dimen) end)
 end
 
 function Pager:onTapPage(_, ges)
-    local pos = ges and ges.pos
-    local dir = Core.descriptionPageTurn({
-        kind = "tap",
-        x = pos and pos.x,
-        y = pos and pos.y,
-    }, self.dimen)
-    if dir then self:turn(dir) end
+    local p = ges and ges.pos
+    if not p then return false end
+    local rect = Core.gestureRect(self.dimen)
+    local delta = Core.detailsTapDelta(p.x, rect.x, rect.w)
+    self:turn(delta)
     return true
 end
 
+function Pager:onSwipePage(_, ges)
+    local dir = ges and ges.direction
+    if dir == "north" or dir == "west" then self:turn(1); return true end
+    if dir == "south" or dir == "east" then self:turn(-1); return true end
+    return false
+end
+
 local function makePager(w, h, text, dialog)
-    h = math.max(1, h)
-    w = math.max(1, w)
+    w, h = math.max(1, w), math.max(1, h)
     local body = face("cfont", 17)
     local function box(height)
         return TextBoxWidget:new{
@@ -251,7 +395,7 @@ local function makePager(w, h, text, dialog)
             face = body,
             width = w,
             height = math.max(1, height),
-            fgcolor = BLACK,
+            fgcolor = Blitbuffer.COLOR_GRAY_2,
             bgcolor = WHITE,
             dialog = dialog,
             alignment = "left",
@@ -262,12 +406,12 @@ local function makePager(w, h, text, dialog)
     local label
     local overflows = (widget:getAllLineCount() or 1) > (widget:getVisLineCount() or 1)
     if overflows then
-        local sample = TextWidget:new{ text = "0 / 0", face = face("cfont", 14), fgcolor = BLACK }
+        local sample = TextWidget:new{ text = "0 / 0", face = face("cfont", 14), fgcolor = Blitbuffer.COLOR_GRAY_5 }
         local label_h = sample:getSize().h + 4
         sample:free()
         widget:free()
         widget = box(math.max(1, h - label_h))
-        label = TextWidget:new{ text = "", face = face("cfont", 14), fgcolor = BLACK }
+        label = TextWidget:new{ text = "", face = face("cfont", 14), fgcolor = Blitbuffer.COLOR_GRAY_5 }
     end
     return Pager:new{
         box = widget,
@@ -292,6 +436,7 @@ local Details = InputContainer:extend{
     cover_cache = nil,
     on_continue = nil,
     on_status = nil,
+    on_rating = nil,
     on_close = nil,
     on_more = nil,
     on_shelf = nil,
@@ -311,6 +456,15 @@ function Details:init()
     self.status_button = nil
     self.progress_widget = nil
     self.pager = nil
+    self._stars = nil
+    self.rating = math.floor(tonumber(info.rating or (self.book and self.book.rating)) or 0)
+    if self.rating < 0 then self.rating = 0 elseif self.rating > 5 then self.rating = 5 end
+
+    self._tokens = Theme.current()
+    self._accent = Theme.colorOr(self._tokens, self._tokens.accent, BLACK)
+    self._surface = Theme.colorOr(self._tokens, self._tokens.soft_surface, Blitbuffer.COLOR_GRAY_E)
+    self._bar_track = Theme.colorOr(self._tokens, self._tokens.bar_track, Blitbuffer.COLOR_GRAY_D)
+    self._star_color = Theme.colorOr(self._tokens, self._tokens.secondary, BLACK)
 
     local buttons = self:buildBottom(L.inner_w)
     local buttons_h = buttons:getSize().h
@@ -318,18 +472,20 @@ function Details:init()
 
     local body
     if L.columns == 2 then
-        body = self:buildColumns(L, body_h)
+        body = self:buildEditorial(L, body_h)
     else
         body = self:buildStack(L, body_h)
     end
 
     local content = VerticalGroup:new{ align = "left", body, vgap(gap), buttons }
+    local card_radius = Screen:scaleBySize(16)
     local card = FrameContainer:new{
         padding = L.pad,
         margin = 0,
         bordersize = L.border,
-        color = BLACK,
+        color = Blitbuffer.COLOR_GRAY_7,
         background = WHITE,
+        radius = card_radius,
         content,
     }
     self[1] = FrameContainer:new{
@@ -379,6 +535,15 @@ function Details:setProgress()
     end
 end
 
+function Details:setRating(r)
+    self.rating = math.floor(tonumber(r) or 0)
+    if self.rating < 0 then self.rating = 0 elseif self.rating > 5 then self.rating = 5 end
+    for i, star in ipairs(self._stars or {}) do
+        star:setFilled(i <= self.rating)
+    end
+    UIManager:setDirty(self, function() return "ui", self.dimen end)
+end
+
 function Details:wantText()
     return _(Core.wantToReadLabel(self.want_in))
 end
@@ -400,9 +565,17 @@ end
 
 function Details:takeCover(w, h)
     if not (self.covers and self.cover_cache and self.book) then return nil end
-    local Tiles = require("librarytile")
     local ok, bb = pcall(Tiles.getCover, self.cover_cache, self.covers, self.book, w, h)
-    if not ok or not bb or not bb.copy then return nil end
+    if not ok or not bb then return nil end
+    -- Sample adaptive cover accent while colour theme is enabled.
+    if self._tokens and self._tokens.color_enabled and Covers.sampleAccent then
+        local ok_a, hex = pcall(Covers.sampleAccent, bb, self.book.path)
+        if ok_a and type(hex) == "string" then
+            local c = Theme.color(hex)
+            if not rawequal(c, nil) then self._accent = c end
+        end
+    end
+    if not bb.copy then return nil end
     local copied, copy = pcall(function() return bb:copy() end)
     if copied and copy then return copy end
     return nil
@@ -411,79 +584,144 @@ end
 function Details:buildCover(w, h)
     w, h = math.max(1, w), math.max(1, h)
     local b = Size.border.thin
-    local copy = self:takeCover(math.max(1, w - 2 * b), math.max(1, h - 2 * b))
+    local sh = Tiles.shadowSize and Tiles.shadowSize() or 2
+    local box_w, box_h = math.max(1, w - sh), math.max(1, h - sh)
+    local copy = self:takeCover(math.max(1, box_w - 2 * b), math.max(1, box_h - 2 * b))
+    local framed
     if copy then
-        return FrameContainer:new{
+        framed = FrameContainer:new{
             padding = 0,
             margin = 0,
             bordersize = b,
-            color = BLACK,
+            color = Blitbuffer.COLOR_GRAY_7,
             background = WHITE,
             ImageWidget:new{
                 image = copy,
-                width = math.max(1, w - 2 * b),
-                height = math.max(1, h - 2 * b),
+                width = math.max(1, box_w - 2 * b),
+                height = math.max(1, box_h - 2 * b),
                 image_disposable = true,
             },
         }
-    end
-    local pad = Size.padding.default
-    local inner_w = math.max(1, w - 2 * pad - 2 * b)
-    local inner_h = math.max(1, h - 2 * pad - 2 * b)
-    local title = self.info.title
-    if type(title) ~= "string" or title == "" then title = _("Book") end
-    return FrameContainer:new{
-        padding = pad,
-        margin = 0,
-        bordersize = b,
-        color = BLACK,
-        background = WHITE,
-        width = w,
-        height = h,
-        CenterContainer:new{
-            dimen = Geom:new{ w = inner_w, h = inner_h },
-            TextBoxWidget:new{
-                text = title,
-                face = face("cfont", 15),
-                bold = true,
-                width = inner_w,
-                height = inner_h,
-                alignment = "center",
-                fgcolor = BLACK,
-                bgcolor = WHITE,
-                height_overflow_show_ellipsis = true,
+    else
+        local pad = Size.padding.default
+        local inner_w = math.max(1, box_w - 2 * pad - 2 * b)
+        local inner_h = math.max(1, box_h - 2 * pad - 2 * b)
+        local title = self.info.title
+        if type(title) ~= "string" or title == "" then title = _("Book") end
+        framed = FrameContainer:new{
+            padding = pad,
+            margin = 0,
+            bordersize = b,
+            color = Blitbuffer.COLOR_GRAY_7,
+            background = self._surface,
+            width = box_w,
+            height = box_h,
+            CenterContainer:new{
+                dimen = Geom:new{ w = inner_w, h = inner_h },
+                TextBoxWidget:new{
+                    text = title,
+                    face = face("cfont", 15),
+                    bold = true,
+                    width = inner_w,
+                    height = inner_h,
+                    alignment = "center",
+                    fgcolor = BLACK,
+                    bgcolor = self._surface,
+                    height_overflow_show_ellipsis = true,
+                },
             },
-        },
-    }
+        }
+    end
+    if Tiles.Shadow then
+        return Tiles.Shadow:new{ framed }
+    end
+    return framed
 end
 
 function Details:buildProgress(width)
-    local widget = TextWidget:new{
-        text = progressText(self:progressBook()),
-        face = face("cfont", 16),
+    local pb = self:progressBook()
+    local pct = Core.progressPercent(pb) or 0
+    local frac = math.max(0, math.min(1, pct / 100))
+    local label = TextWidget:new{
+        text = progressText(pb),
+        face = face("cfont", 14),
         bold = true,
-        fgcolor = BLACK,
+        fgcolor = Blitbuffer.COLOR_GRAY_3,
         max_width = math.max(1, width),
     }
-    self.progress_widget = widget
-    return widget
+    self.progress_widget = label
+    if Tiles.Bar then
+        local bar = Tiles.Bar:new{
+            width = math.max(1, width),
+            height = math.max(5, Screen:scaleBySize(4)),
+            fraction = frac,
+            fill = self._accent,
+            track = self._bar_track,
+        }
+        return VerticalGroup:new{ align = "left", bar, vgap(6), label }
+    end
+    return label
 end
 
 function Details:buildContinue(width)
     local id = Core.detailsOpenAction(self.book)
-    return Button:new{
+    return PrimaryPill:new{
         text = OPEN_LABEL[id],
         width = math.max(1, width),
-        callback = function()
+        fill = self._accent,
+        on_tap = function()
             if self.on_continue then self.on_continue() end
         end,
-        margin = 0,
-        bordersize = Size.border.default,
-        padding = Size.padding.large,
-        text_font_face = "cfont",
-        text_font_size = 22,
-        text_font_bold = true,
     }
+end
+
+function Details:buildStars()
+    local row = HorizontalGroup:new{ align = "center" }
+    self._stars = {}
+    for i = 1, 5 do
+        local star = Star:new{
+            index = i,
+            filled = i <= self.rating,
+            fill_color = self._star_color,
+            empty_color = Blitbuffer.COLOR_GRAY_9,
+            on_tap = function(idx)
+                local next_r = Core.toggleRating(self.rating, idx)
+                self:setRating(next_r)
+                if self.on_rating then self.on_rating(next_r) end
+            end,
+        }
+        self._stars[i] = star
+        table.insert(row, star)
+        if i < 5 then table.insert(row, hgap(Size.padding.small)) end
+    end
+    return row
+end
+
+function Details:buildMetaPills(max_w)
+    local pills = self.info.meta_pills
+    if type(pills) ~= "table" or #pills == 0 then
+        pills = Core.detailsMetaPills(self.book)
+    end
+    if #pills == 0 then return nil end
+    local gap = Size.padding.small
+    local widgets, widths = {}, {}
+    for i, label in ipairs(pills) do
+        local p = metaPill(label, self._surface, max_w)
+        widgets[i] = p
+        widths[i] = p:getSize().w
+    end
+    local packed = Core.packRows(widths, max_w, gap)
+    local col = VerticalGroup:new{ align = "left" }
+    for r, idxs in ipairs(packed) do
+        if r > 1 then table.insert(col, vgap(gap)) end
+        local row = HorizontalGroup:new{ align = "center" }
+        for j, i in ipairs(idxs) do
+            if j > 1 then table.insert(row, hgap(gap)) end
+            table.insert(row, widgets[i])
+        end
+        table.insert(col, row)
+    end
+    return col
 end
 
 function Details:buildChips(max_w, max_h)
@@ -502,10 +740,13 @@ function Details:buildChips(max_w, max_h)
     if #items == 0 then return nil end
     local gap = Size.padding.small
     local widgets, widths = {}, {}
+    local is_color = self._tokens and self._tokens.color_enabled
     for i, item in ipairs(items) do
         local chip = Chip:new{
             kind = item.kind,
             name = item.name,
+            border_color = is_color and self._accent or Blitbuffer.COLOR_GRAY_7,
+            text_color = is_color and self._accent or BLACK,
             max_width = max_w,
             plain = item.plain,
             on_tap = not item.plain and self.on_shelf or nil,
@@ -516,7 +757,7 @@ function Details:buildChips(max_w, max_h)
     local packed = Core.packRows(widths, max_w, gap)
     local col = VerticalGroup:new{ align = "left" }
     local used = 0
-    for r, idxs in ipairs(packed) do
+    for _r, idxs in ipairs(packed) do
         local row = HorizontalGroup:new{ align = "center" }
         for j, i in ipairs(idxs) do
             if j > 1 then table.insert(row, hgap(gap)) end
@@ -542,12 +783,13 @@ function Details:buildAuthors(max_w)
     for i, name in ipairs(names) do
         local link
         if links and links[i] == false then
-            link = plainName(name, 18, true, math.max(1, max_w - 16))
+            link = plainName(name, 17, true, math.max(1, max_w - 16))
         else
             link = Link:new{
                 text = name,
                 italic = true,
-                size = 18,
+                size = 17,
+                color = self._accent,
                 max_width = math.max(1, max_w - 16),
                 on_tap = function()
                     if self.on_shelf then self.on_shelf("authors", name) end
@@ -558,7 +800,7 @@ function Details:buildAuthors(max_w)
         if i < #names then
             local comma = TextWidget:new{
                 text = ",",
-                face = face("cfont", 18),
+                face = face("cfont", 17),
                 fgcolor = BLACK,
             }
             piece = HorizontalGroup:new{ align = "bottom", link, comma }
@@ -584,10 +826,11 @@ function Details:buildSeries(max_w)
     local line = self.info.series_line
     if type(line) ~= "string" or line == "" then return nil end
     local series = self.info.series
-    if self.info.series_link == false then return plainName(line, 16, false, max_w) end
+    if self.info.series_link == false then return plainName(line, 15, false, max_w) end
     return Link:new{
         text = line,
-        size = 16,
+        size = 15,
+        color = self._accent,
         max_width = max_w,
         on_tap = function()
             if series and self.on_shelf then self.on_shelf("series", series) end
@@ -600,7 +843,7 @@ function Details:buildTitle(max_w)
     if type(title) ~= "string" or title == "" then title = _("Book") end
     return TextBoxWidget:new{
         text = title,
-        face = face("cfont", 22),
+        face = face("cfont", 23),
         bold = true,
         width = math.max(1, max_w),
         fgcolor = BLACK,
@@ -609,40 +852,14 @@ function Details:buildTitle(max_w)
     }
 end
 
-function Details:buildHeader(max_w)
-    local col = VerticalGroup:new{ align = "left", self:buildTitle(max_w) }
-    local authors = self:buildAuthors(max_w)
-    if authors then
-        table.insert(col, vgap(Size.padding.small))
-        table.insert(col, authors)
-    end
-    local series = self:buildSeries(max_w)
-    if series then
-        table.insert(col, vgap(Size.padding.small))
-        table.insert(col, series)
-    end
-    local facts = self:buildFacts(max_w)
-    if facts then
-        table.insert(col, vgap(Size.padding.default))
-        table.insert(col, facts)
-    end
-    local copies = self:buildCopies(max_w)
-    if copies then
-        table.insert(col, vgap(Size.padding.default))
-        table.insert(col, copies)
-    end
-    return col
-end
-
---- Other formats and folders of this book. Each row opens that file.
 function Details:buildCopies(max_w)
     local copies = self.info and self.info.copies
     if type(copies) ~= "table" or #copies == 0 then return nil end
     local col = VerticalGroup:new{ align = "left" }
     table.insert(col, TextWidget:new{
         text = _("Other copies"),
-        face = face("cfont", 15),
-        fgcolor = BLACK,
+        face = face("cfont", 14),
+        fgcolor = Blitbuffer.COLOR_GRAY_4,
         max_width = math.max(1, max_w),
     })
     for _, c in ipairs(copies) do
@@ -651,7 +868,8 @@ function Details:buildCopies(max_w)
             table.insert(col, vgap(Size.padding.small))
             table.insert(col, Link:new{
                 text = type(c.label) == "string" and c.label ~= "" and c.label or path,
-                size = 15,
+                size = 14,
+                color = self._accent,
                 max_width = math.max(1, max_w),
                 on_tap = function()
                     if self.on_open_copy then self.on_open_copy(path) end
@@ -665,10 +883,8 @@ end
 
 local FACT_SKIP = { title = true, author = true, series = true, progress = true }
 
---- Pages, last read, file size and path. Title, author, series and the
--- progress line are already on the card. Read-only: nothing here is edited.
 function Details:buildFacts(max_w)
-    local facts = self.info.facts
+    local facts = self.info and self.info.facts
     if type(facts) ~= "table" or #facts == 0 then return nil end
     local col = VerticalGroup:new{ align = "left" }
     local f = face("cfont", 15)
@@ -690,83 +906,113 @@ function Details:buildFacts(max_w)
     return col
 end
 
+function Details:buildHeroRight(max_w, chip_max_h)
+    local col = VerticalGroup:new{ align = "left", self:buildTitle(max_w) }
+    local authors = self:buildAuthors(max_w)
+    if authors then
+        table.insert(col, vgap(Size.padding.small))
+        table.insert(col, authors)
+    end
+    local series = self:buildSeries(max_w)
+    if series then
+        table.insert(col, vgap(Size.padding.small))
+        table.insert(col, series)
+    end
+    table.insert(col, vgap(Size.padding.default))
+    table.insert(col, self:buildStars())
+    local meta = self:buildMetaPills(max_w)
+    if meta then
+        table.insert(col, vgap(Size.padding.default))
+        table.insert(col, meta)
+    end
+    local chips = self:buildChips(max_w, chip_max_h)
+    if chips then
+        table.insert(col, vgap(Size.padding.default))
+        table.insert(col, chips)
+    end
+    local copies = self:buildCopies(max_w)
+    if copies then
+        table.insert(col, vgap(Size.padding.default))
+        table.insert(col, copies)
+    end
+    return col
+end
+
 function Details:descriptionText()
     local text = self.info.description
     if type(text) ~= "string" or text == "" then return _("No description") end
     return text
 end
 
---- Left: cover, progress, Continue, chips. Right: title, authors, series, blurb.
-function Details:buildColumns(L, body_h)
+--- Editorial 2-column top hero + hairline divider + full-width synopsis below.
+-- Eliminates the empty middle void under the left column and gives the
+-- synopsis a wide, comfortable reading measure.
+function Details:buildEditorial(L, body_h)
     local gap = L.gap
     local cover_w = L.cover_w
-    local probe_progress = self:buildProgress(cover_w)
-    local probe_button = self:buildContinue(cover_w)
-    local fixed = probe_progress:getSize().h + probe_button:getSize().h + gap * 3
-    local min_cover = math.min(L.cover_h, math.max(100, math.floor(body_h * 0.28)))
-    local chip_room = math.max(0, body_h - min_cover - fixed)
-    local chips = self:buildChips(cover_w, chip_room > 0 and chip_room or nil)
-    local chips_h = chips and chips:getSize().h or 0
-    if chips then fixed = fixed + chips_h end
-    local cover_h = math.min(L.cover_h, math.max(min_cover, body_h - fixed))
-    -- The probes were built at cover_w; reuse them (same width).
+    local max_cover_h = math.min(L.cover_h, math.max(140, math.floor(body_h * 0.44)))
+    -- Build cover first so adaptive accent is sampled before building progress/CTA/links!
+    local cover = self:buildCover(cover_w, max_cover_h)
+    local progress = self:buildProgress(cover_w)
+    local cta = self:buildContinue(cover_w)
     local left = VerticalGroup:new{
         align = "left",
-        self:buildCover(cover_w, cover_h),
-        vgap(gap),
-        probe_progress,
-        vgap(gap),
-        probe_button,
+        cover,
+        vgap(Size.padding.default),
+        progress,
+        vgap(Size.padding.default),
+        cta,
     }
-    if chips then
-        table.insert(left, vgap(gap))
-        table.insert(left, chips)
-    end
-    local header = self:buildHeader(L.text_w)
-    local desc_h = math.max(48, body_h - header:getSize().h - gap)
-    self.pager = makePager(L.text_w, desc_h, self:descriptionText(), self)
-    local right = VerticalGroup:new{ align = "left", header, vgap(gap), self.pager }
-    return HorizontalGroup:new{ align = "top", left, hgap(gap), right }
+    local right = self:buildHeroRight(L.text_w, math.floor(body_h * 0.22))
+    local hero = HorizontalGroup:new{ align = "top", left, hgap(gap), right }
+    local divider = LineWidget:new{
+        background = Blitbuffer.COLOR_GRAY_D,
+        dimen = Geom:new{ w = L.inner_w, h = math.max(1, Size.line.thin) },
+    }
+    local hero_h = hero:getSize().h
+    local desc_h = math.max(60, body_h - hero_h - gap * 2 - divider:getSize().h)
+    self.pager = makePager(L.inner_w, desc_h, self:descriptionText(), self)
+    return VerticalGroup:new{
+        align = "left",
+        hero,
+        vgap(gap),
+        divider,
+        vgap(gap),
+        self.pager,
+    }
 end
 
---- Narrow or short screens: cover, Continue, then the text down the page.
+--- Narrow or short screens: cover, progress, CTA, metadata, then synopsis.
 function Details:buildStack(L, body_h)
     local gap = L.gap
     local width = L.inner_w
-    local cover = self:buildCover(L.cover_w, L.cover_h)
+    local cover = self:buildCover(L.cover_w, math.min(L.cover_h, math.floor(body_h * 0.30)))
     local progress = self:buildProgress(width)
-    local button = self:buildContinue(width)
-    local header = self:buildHeader(width)
-    local top_h = cover:getSize().h + progress:getSize().h + button:getSize().h
-        + header:getSize().h + gap * 4
-    local chip_room = math.max(0, math.floor(body_h * 0.22))
-    local chips = self:buildChips(width, chip_room > 36 and chip_room or 0)
-    local chips_h = chips and (chips:getSize().h + gap) or 0
-    local desc_h = math.max(48, body_h - top_h - chips_h)
+    local cta = self:buildContinue(width)
+    local right = self:buildHeroRight(width, math.floor(body_h * 0.16))
+    local top_h = cover:getSize().h + progress:getSize().h + cta:getSize().h
+        + right:getSize().h + gap * 4
+    local desc_h = math.max(48, body_h - top_h)
     self.pager = makePager(width, desc_h, self:descriptionText(), self)
-    local col = VerticalGroup:new{
+    return VerticalGroup:new{
         align = "left",
         cover,
         vgap(gap),
         progress,
         vgap(gap),
-        button,
+        cta,
         vgap(gap),
+        right,
+        vgap(gap),
+        self.pager,
     }
-    if chips then
-        table.insert(col, chips)
-        table.insert(col, vgap(gap))
-    end
-    table.insert(col, header)
-    table.insert(col, vgap(gap))
-    table.insert(col, self.pager)
-    return col
 end
 
 function Details:buildBottom(width)
     local gap = Size.padding.small
     local n = 3
     local bw = math.max(1, math.floor((width - (n - 1) * gap) / n))
+    local btn_radius = Size.radius.window or 10
     local status_id = Core.detailsStatusAction(self.book)
     local status = Button:new{
         text = STATUS_LABEL[status_id],
@@ -776,6 +1022,7 @@ function Details:buildBottom(width)
         end,
         margin = 0,
         bordersize = Size.border.thin,
+        radius = btn_radius,
         padding = Size.padding.default,
         text_font_face = "cfont",
         text_font_size = 16,
@@ -790,6 +1037,7 @@ function Details:buildBottom(width)
         end,
         margin = 0,
         bordersize = Size.border.thin,
+        radius = btn_radius,
         padding = Size.padding.default,
         text_font_face = "cfont",
         text_font_size = 16,
@@ -803,6 +1051,7 @@ function Details:buildBottom(width)
         end,
         margin = 0,
         bordersize = Size.border.thin,
+        radius = btn_radius,
         padding = Size.padding.default,
         text_font_face = "cfont",
         text_font_size = 16,
@@ -818,6 +1067,7 @@ function Details:buildBottom(width)
         end,
         margin = 0,
         bordersize = Size.border.thin,
+        radius = btn_radius,
         padding = Size.padding.default,
         text_font_face = "cfont",
         text_font_size = 16,
