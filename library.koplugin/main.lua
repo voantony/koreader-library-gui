@@ -822,6 +822,8 @@ function Library:onDispatcherRegisterActions()
     })
     D:registerAction("library_show",
         { category = "none", event = "ShowLibrary", title = _("Library"), general = true })
+    D:registerAction("library_highlights",
+        { category = "none", event = "ShowHighlights", title = _("Highlights"), general = true })
     D:registerAction("library_search",
         { category = "none", event = "SearchLibrary", title = _("Search library"), general = true })
     D:registerAction("library_resume",
@@ -1500,6 +1502,12 @@ function Library:openChosenReadingLog()
     end
     if route.toast then self:showReadingLogToast(route.toast) end
     return false
+end
+
+--- Dispatcher event ShowHighlights, the ☰ entry, and the ☰ → Library item.
+function Library:onShowHighlights()
+    local Highlights = require("libraryhighlights")
+    return Highlights.show(self)
 end
 
 --- Dispatcher event ShowReadingLog, the ☰ entry, and the grid's Log button.
@@ -2822,6 +2830,15 @@ function Library:showLibraryMenu(view)
             callback = function()
                 close()
                 self:onShowReadingLog()
+            end,
+        },
+    })
+    table.insert(buttons, {
+        {
+            text = _("Highlights"),
+            callback = function()
+                close()
+                self:onShowHighlights()
             end,
         },
     })
@@ -4241,6 +4258,10 @@ function Library:addToMainMenu(menu_items)
             {
                 text = _("Reading log"),
                 callback = function() self:onShowReadingLog() end,
+            },
+            {
+                text = _("Highlights"),
+                callback = function() self:onShowHighlights() end,
             },
             self:homePageMenu(),
             self:readingLogProviderMenu(),

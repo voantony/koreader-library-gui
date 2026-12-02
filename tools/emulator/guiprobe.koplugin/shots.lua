@@ -1993,6 +1993,62 @@ scenarios.readinglog = function()
     end)
 end
 
+scenarios.highlights = function()
+    whenLibrary(function()
+        q(0.4, function()
+            dismissNotices()
+            local plugin = lib()
+            local DocSettings = require("docsettings")
+            local books = plugin:ensureIndex().books or {}
+            local samples = {
+                { color = "yellow", note = "Read this again before the trip.",
+                  text = "It is a truth universally acknowledged, that a single man in possession of a good fortune, must be in want of a wife.",
+                  chapter = "Chapter 1", pageno = 1, datetime = "2026-11-30 21:14:00" },
+                { color = "blue", note = "",
+                  text = "Whatever our souls are made of, his and mine are the same.",
+                  chapter = "Chapter 9", pageno = 112, datetime = "2026-11-28 08:40:00" },
+                { color = "red", note = "For the reading group.",
+                  text = "It was a bright cold day in April, and the clocks were striking thirteen.",
+                  chapter = "Chapter 1", pageno = 3, datetime = "2026-11-25 19:02:00" },
+                { color = "green", note = "",
+                  text = "So we beat on, boats against the current, borne back ceaselessly into the past.",
+                  chapter = "Chapter 9", pageno = 180, datetime = "2026-11-20 22:31:00" },
+            }
+            local seeded = 0
+            for i, sample in ipairs(samples) do
+                local book = books[i]
+                if book and book.path then
+                    local ds = DocSettings:open(book.path)
+                    ds.data.annotations = { {
+                        text = sample.text, note = sample.note, color = sample.color,
+                        drawer = "lighten", chapter = sample.chapter,
+                        pageno = sample.pageno, page = sample.pageno,
+                        datetime = sample.datetime,
+                    } }
+                    ds:flush()
+                    seeded = seeded + 1
+                end
+            end
+            P("highlights seeded", seeded)
+            plugin._highlights_cache = nil
+            plugin:onShowHighlights()
+        end)
+        q(2.0, function()
+            local stack = UIManager._window_stack or {}
+            local top = stack[#stack] and stack[#stack].widget
+            local name = top and top.name or "?"
+            P("highlights top", tostring(name), "stack", stackLine())
+            if name ~= "library_highlights" then
+                state.ok = false
+                P("FAIL highlights hub is not showing")
+                return
+            end
+            P("PASS highlights hub")
+            shot("highlights-hub")
+        end)
+    end)
+end
+
 scenarios.finished = function()
     whenLibrary(function()
         q(0.4, function()
@@ -2075,7 +2131,6 @@ scenarios.theme = function()
         q(0.8, function() shot("theme-mono") end)
     end)
 end
-
 scenarios.returnmenu = function()
     whenLibrary(function()
         q(0.3, function()
