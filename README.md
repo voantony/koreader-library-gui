@@ -9,7 +9,7 @@ It sits alongside KOReader's file browser, History and Collections. It never mov
 
 <p align="center"><img src="docs/screenshots/v050-widgets.png" width="420" alt="Books tab with Continue Reading and Favorites above the cover grid and one A–Z column on the right"></p>
 
-The home-screen layout follows design ideas from [@drkhn1234](https://gitlab.com/drkhn1234), the first outside contributor. The current release is [v0.8.1](https://github.com/voantony/koreader-library-gui/releases/tag/v0.8.1) (28 November 2026). The shots in this section are from the KOReader emulator at the Kindle Colorsoft size (1264×1680).
+The home-screen layout follows design ideas from [@drkhn1234](https://gitlab.com/drkhn1234), the first outside contributor. The current release is [v1.0.0](https://github.com/voantony/koreader-library-gui/releases/tag/v1.0.0) (2 December 2026), adding a Colorsoft / Kaleido 3 theme engine & Cover Vivid Boost, Editorial Book Details cards with 1–5 star ratings, Book Finished celebration & Next-Up modal, Sleep Screen Studio & Smart Discovery widgets, Multi-Profile Reading Presets, QR Wi-Fi Send to Reader, and a Color Highlights & Notes Hub. The shots in this section are from the KOReader emulator at the Kindle Colorsoft size (1264×1680).
 
 ## Home screen
 
