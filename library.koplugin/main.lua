@@ -57,6 +57,7 @@ local DEFAULTS = {
     debounce_ms = 150,
     barely_threshold = 0.10,    -- "Barely started" when chapters are unknown: below this fraction
     series_skip_finished = true, -- Next in series skips books already finished
+    show_book_finished = true,  -- "Book Finished" celebration when a book is finished (libraryfinished.lua)
     reader_tab = true,          -- a Library tab (book icon) in the reader's top menu bar
     rounded_keyboard = true,    -- "Rounded keyboard in search": softer keys for the search bar only
     use_koreader_keyboard = false, -- "Use KOReader's keyboard": stock InputDialog for the search bar
@@ -76,6 +77,9 @@ local DEFAULTS = {
     simple_reader_menu = true,  -- kept in step with top_tap; false is the old checkbox for KOReader's menu
     simpleui_library = false,   -- "Use as SimpleUI library page": a SimpleUI nav action (librarysimpleui.lua)
     bezel_lift = true,          -- Colorsoft: lift KOReader's status bar above the bezel (librarybezel.lua)
+    -- theme_mode: nil or "auto" (default) | "color" | "mono" (librarytheme.lua)
+    -- theme_palette: nil or "colorsoft" (default) | "forest" | "terracotta" | "ocean" | "mono"
+    -- cover_vivid: nil or "auto" (default) | "off" | "subtle" | "vivid"
     -- bezel_prev: the status bar's bottom margin from before we lifted it
     footer_page_total = true,   -- reader status bar: page out of total, short tap cycle (libraryfooter.lua)
     -- footer_page_total_prev: the status bar view from before we switched it
@@ -87,6 +91,8 @@ local DEFAULTS = {
     -- view_memory: { [key] = { view =, sort =, filter =, t = } }, see Core.viewKey
     -- sleep_cover_prev: KOReader's sleep screen settings from before
     -- "Sleep screen: cover of last book" was turned on (restored when turned off)
+    -- sleep_mode: Sleep Screen Studio mode (librarysleep.lua): nil (legacy
+    -- cover toggle) | "off" | "cover" | "cover_progress" | "stats_card"
 }
 
 local SORT_NAMES = {
@@ -210,6 +216,138 @@ function Library:showStatusStyleDialog(view)
     end
     dialog = ButtonDialog:new{
         title = _("Clock and battery"),
+        title_align = "center",
+        buttons = rows,
+    }
+    self:showOverLibrary(dialog, view)
+end
+
+local THEME_MODE_LABEL = {
+    auto = _("Auto (colour on colour screens)"),
+    color = _("Colour"),
+    mono = _("Monochrome"),
+}
+
+local THEME_PALETTE_LABEL = {
+    colorsoft = _("Colorsoft"),
+    forest = _("Forest"),
+    terracotta = _("Terracotta"),
+    ocean = _("Ocean"),
+    mono = _("Monochrome"),
+}
+
+local COVER_VIVID_LABEL = {
+    auto = _("Auto (subtle on colour screens)"),
+    off = _("Off"),
+    subtle = _("Subtle"),
+    vivid = _("Vivid"),
+}
+
+--- The resolved theme tokens for the current settings and screen.
+function Library:themeTokens()
+    local ok, Theme = pcall(require, "librarytheme")
+    if ok and type(Theme) == "table" and Theme.current then
+        local ok_c, tokens = pcall(Theme.current)
+        if ok_c and type(tokens) == "table" then return tokens end
+    end
+    return { theme_mode = "auto", palette = "mono", cover_vivid = "off", color_enabled = false }
+end
+
+--- Set one theme setting, save, and repaint the Library (covers under a
+-- new vivid profile are extracted again under their versioned keys).
+function Library:applyThemeSetting(key, value, view)
+    self.settings[key] = value
+    self:saveSettings()
+    local target = view or shared.view
+    if key == "cover_vivid" or key == "theme_mode" then
+        local okc, Covers = pcall(require, "librarycovers")
+        if okc and type(Covers) == "table" then
+            if Covers.cancel then pcall(Covers.cancel) end
+            if Covers.getStore then pcall(Covers.getStore) end
+        end
+        if target and target.cover_cache and target.cover_cache.clear then
+            target.cover_cache:clear()
+        end
+        if shared.reading_log and shared.reading_log.cover_cache and shared.reading_log.cover_cache.clear then
+            shared.reading_log.cover_cache:clear()
+        end
+    end
+    if target and target.refreshBody then target:refreshBody(true, "tab") end
+    if shared.reading_log and shared.reading_log.rebuild then
+        pcall(shared.reading_log.rebuild, shared.reading_log)
+    end
+end
+
+--- ☰ → Library → Theme, as a main-menu submenu (radio items).
+function Library:themeMenu()
+    local function radio(key, value, label)
+        return {
+            text = label,
+            radio = true,
+            checked_func = function()
+                local tokens = self:themeTokens()
+                if key == "theme_mode" then return tokens.theme_mode == value end
+                if key == "theme_palette" then
+                    local raw = self.settings.theme_palette
+                    return (require("librarytheme").PALETTES[raw] and raw or "colorsoft") == value
+                end
+                local raw = self.settings.cover_vivid
+                return (raw == "off" or raw == "subtle" or raw == "vivid") and raw == value or (value == "auto" and raw ~= "off" and raw ~= "subtle" and raw ~= "vivid")
+            end,
+            callback = function() self:applyThemeSetting(key, value) end,
+        }
+    end
+    local items = { { text = _("Colour mode"), separator = true } }
+    for _i, mode in ipairs({ "auto", "color", "mono" }) do
+        items[#items + 1] = radio("theme_mode", mode, THEME_MODE_LABEL[mode])
+    end
+    items[#items].separator = true
+    items[#items + 1] = { text = _("Palette"), separator = true }
+    for _i, name in ipairs({ "colorsoft", "forest", "terracotta", "ocean", "mono" }) do
+        items[#items + 1] = radio("theme_palette", name, THEME_PALETTE_LABEL[name])
+    end
+    items[#items].separator = true
+    items[#items + 1] = { text = _("Cover vivid boost"), separator = true }
+    for _i, profile in ipairs({ "auto", "off", "subtle", "vivid" }) do
+        items[#items + 1] = radio("cover_vivid", profile, COVER_VIVID_LABEL[profile])
+    end
+    return {
+        text = _("Theme"),
+        help_text = _("Colour accents tuned for the Kindle Colorsoft (Kaleido 3). Auto uses colour only on a colour screen; monochrome screens, night mode and the Monochrome palette keep the original grayscale look. Cover vivid boost gently lifts cover saturation, under its own thumbnail cache keys."),
+        sub_item_table = items,
+    }
+end
+
+--- The same Theme choices, as a dialog, from the Library's own ☰ menu.
+function Library:showThemeDialog(view)
+    local dialog
+    local function close() self:closeOverLibrary(dialog, view) end
+    local tokens = self:themeTokens()
+    local rows = {}
+    local function row(key, value, label, current)
+        rows[#rows + 1] = {{
+            text = (current == value and "✓ " or "") .. label,
+            callback = function()
+                close()
+                self:applyThemeSetting(key, value, view)
+            end,
+        }}
+    end
+    for _i, mode in ipairs({ "auto", "color", "mono" }) do
+        row("theme_mode", mode, _("Colour mode: ") .. THEME_MODE_LABEL[mode], tokens.theme_mode)
+    end
+    local palette_now = self.settings.theme_palette
+    if not require("librarytheme").PALETTES[palette_now] then palette_now = "colorsoft" end
+    for _i, name in ipairs({ "colorsoft", "forest", "terracotta", "ocean", "mono" }) do
+        row("theme_palette", name, _("Palette: ") .. THEME_PALETTE_LABEL[name], palette_now)
+    end
+    local vivid_now = self.settings.cover_vivid
+    if vivid_now ~= "off" and vivid_now ~= "subtle" and vivid_now ~= "vivid" then vivid_now = "auto" end
+    for _i, profile in ipairs({ "auto", "off", "subtle", "vivid" }) do
+        row("cover_vivid", profile, _("Cover vivid boost: ") .. COVER_VIVID_LABEL[profile], vivid_now)
+    end
+    dialog = ButtonDialog:new{
+        title = _("Theme"),
         title_align = "center",
         buttons = rows,
     }
@@ -2022,6 +2160,125 @@ function Library:setReadingStatus(book, status, view)
     if view and view.refreshData then view:refreshData() end
 end
 
+--- The summary table KOReader keeps for a book ({} when none yet), and
+-- the handle saveSummary wants: the DocSettings when the book has been
+-- opened, the file path otherwise. Same pattern as setReadingStatus.
+function Library:bookSummary(book)
+    local file = Core.openPath(book)
+    local BookList = require("ui/widget/booklist")
+    local handle = file
+    local summary = {}
+    if BookList.hasBookBeenOpened and BookList.hasBookBeenOpened(file) and BookList.getDocSettings then
+        handle = BookList.getDocSettings(file)
+        if handle.readSetting then
+            local existing = handle:readSetting("summary")
+            if type(existing) == "table" then summary = existing end
+        end
+    end
+    return summary, handle, file
+end
+
+--- Persist a 1-5 star rating (0 clears it) in the book's summary,
+-- preserving summary.status and summary.note.
+function Library:setBookRating(book, rating, view)
+    if not book or type(book.path) ~= "string" then return end
+    rating = math.floor(tonumber(rating) or 0)
+    if rating < 0 then rating = 0 end
+    if rating > 5 then rating = 5 end
+    local summary, handle, file = self:bookSummary(book)
+    summary.rating = rating > 0 and rating or nil
+    filemanagerutil.saveSummary(handle, summary)
+    local BookList = require("ui/widget/booklist")
+    if BookList.setBookInfoCacheProperty then
+        BookList.setBookInfoCacheProperty(file, "rating", summary.rating)
+    end
+    if BookList.resetBookInfoCache then BookList.resetBookInfoCache(file) end
+    book.rating = rating
+    if shared.index and shared.index.refreshBook then
+        pcall(shared.index.refreshBook, shared.index, file)
+    end
+    if view and view.refreshData then view:refreshData() end
+end
+
+--- Show the "Book Finished" celebration card for `book`.
+-- `view` is the Library when shown from there; nil from the reader.
+-- opts.stats / opts.next_book / opts.want override the gathered inputs
+-- (the emulator probe passes them for a deterministic card).
+function Library:showBookFinished(book, view, opts)
+    if not book or type(book.path) ~= "string" then return nil end
+    opts = opts or {}
+    local Finished = require("libraryfinished")
+    local summary = self:bookSummary(book)
+    if summary and tonumber(summary.rating) then book.rating = tonumber(summary.rating) end
+
+    local all = opts.all_books or (shared.index and shared.index.books)
+        or (view and view.all_books) or {}
+    local want = opts.want
+    if not want then
+        want = {}
+        for _, b in ipairs(all) do
+            if b.path ~= book.path and self:inWantToRead(b.path) then want[#want + 1] = b end
+        end
+    end
+    local nxt = opts.next_book
+    if not nxt and self.ui and self.ui.document then
+        local ok, target = pcall(self.seriesTarget, self, 1)
+        if ok then nxt = target end
+    end
+    local book_stats = opts.stats
+    if not book_stats and self.ui then
+        local ds = self.ui.doc_settings
+        local st = ds and ds.readSetting and ds:readSetting("stats")
+        local total_pages = self.ui.document and self.ui.document.getPageCount
+            and select(2, pcall(self.ui.document.getPageCount, self.ui.document))
+        if type(st) == "table" or tonumber(total_pages) then
+            book_stats = {
+                total_time = type(st) == "table" and tonumber(st.total_time_in_sec) or nil,
+                pages_read = type(st) == "table" and tonumber(st.pages) or tonumber(total_pages),
+                total_pages = tonumber(total_pages),
+            }
+        end
+    end
+    local model = Finished.buildModel(book, book_stats, all, want, nxt)
+
+    local Covers = require("librarycovers")
+    local Tiles = require("librarytile")
+    local dialog
+    dialog = Finished.newDialog{
+        model = model,
+        covers = (view and view.covers) or { store = Covers.getStore(), bim = self:getBIM() },
+        cover_cache = (view and view.cover_cache) or Tiles.newCoverCache(4),
+        on_rate = function(rating) self:setBookRating(book, rating, view) end,
+        on_start_next = function(next_book)
+            self:closeOverLibrary(dialog, view)
+            UIManager:nextTick(function() self:openBook(Core.openPath(next_book), view) end)
+        end,
+        on_open = function(next_book)
+            self:closeOverLibrary(dialog, view)
+            UIManager:nextTick(function() self:openBook(Core.openPath(next_book), view) end)
+        end,
+        on_return = function()
+            self:closeOverLibrary(dialog, view)
+            if not view then
+                UIManager:nextTick(function() self:onShowLibrary() end)
+            end
+        end,
+        on_close = function() self:closeOverLibrary(dialog, view) end,
+    }
+    self:showOverLibrary(dialog, view, "full")
+    return dialog
+end
+
+--- KOReader says the reader reached the end of the book: mark it
+-- complete and celebrate (unless the celebration is turned off).
+function Library:onEndOfBook()
+    local book = self:currentBook()
+    if not book then return end
+    self:setReadingStatus(book, "complete")
+    if self.settings.show_book_finished == false then return end
+    return self:showBookFinished(book) and true or nil
+end
+
 --- Open a Genres, Collections, Series or Authors shelf. From inside a book
 -- this closes it and opens the Library on that shelf.
 function Library:openShelf(kind, name, view)
@@ -2471,6 +2728,15 @@ function Library:showLibraryMenu(view)
     })
     table.insert(buttons, {
         {
+            text = _("Theme"),
+            callback = function()
+                close()
+                self:showThemeDialog(view)
+            end,
+        },
+    })
+    table.insert(buttons, {
+        {
             text = T(_("Clock and battery: %1"), self:statusStyleLabel()),
             callback = function()
                 close()
@@ -2872,32 +3138,181 @@ local function readerSettings()
 end
 
 function Library:sleepCoverIsOn()
-    return Core.sleepCoverOn(readerSettings())
+    local Sleep = require("librarysleep")
+    return Sleep.currentMode(readerSettings(), self:sleepPngPath()) ~= "off"
 end
 
---- Turn "Sleep screen: cover of last book" on or off (menu and Controls panel).
-function Library:toggleSleepCover()
-    local gs = readerSettings()
-    if Core.sleepCoverOn(gs) then
-        Core.sleepCoverDisable(gs, self.settings.sleep_cover_prev)
-        self.settings.sleep_cover_prev = nil
-    else
-        self.settings.sleep_cover_prev = Core.sleepCoverEnable(gs)
+--- Path of the Sleep Screen Studio stats card: <cache>/library_sleep.png.
+function Library:sleepPngPath()
+    local ok, dir = pcall(DataStorage.getDataDir, DataStorage)
+    if not ok or not dir then return nil end
+    return require("librarysleep").pngPath(dir .. "/cache")
+end
+
+--- The Sleep screen mode in force: the saved choice wins; a library from
+-- before Sleep Screen Studio only knows the old cover toggle.
+function Library:sleepMode()
+    if self.settings.sleep_mode ~= nil then
+        return require("librarysleep").normalizeMode(self.settings.sleep_mode)
     end
-    self:saveSettings()
-    logger.info("Library: sleep screen", G_reader_settings:readSetting("screensaver_type"),
-        "hide in file browser:", G_reader_settings:readSetting("screensaver_hide_cover_in_filemanager"))
+    local Sleep = require("librarysleep")
+    local live = Sleep.currentMode(readerSettings(), self:sleepPngPath())
+    if live ~= "off" then return live end
+    return Sleep.modeFromSettings(self.settings)
 end
 
---- ☰ → Library → Sleep screen: cover of last book. A shortcut to KOReader's
--- own "Show book cover on sleep screen", which also covers the file browser
--- and the Library; turning it off restores the previous sleep screen.
+--- Set the Sleep screen mode (Sleep Screen Studio, librarysleep.lua).
+-- The first non-Off choice snapshots every screensaver_* key it touches;
+-- Off restores that snapshot exactly. sleep_cover_prev mirrors the
+-- snapshot for settings written by v0.8.1 and older.
+function Library:setSleepMode(mode)
+    local Sleep = require("librarysleep")
+    mode = Sleep.normalizeMode(mode)
+    local gs = readerSettings()
+    local opts = { image_path = self:sleepPngPath() }
+    if mode == "cover_progress" then
+        local book = self:sleepCurrentBook()
+        opts.message = Sleep.progressMessage(book) or _("Reading in progress")
+    end
+    local prev = Sleep.applyMode(gs, mode, opts)
+    self.settings.sleep_mode = mode
+    self.settings.sleep_cover_prev = prev
+    self:saveSettings()
+    if mode == "stats_card" then self:renderSleepStatsCard() end
+    logger.info("Library: sleep screen mode", mode,
+        "type:", G_reader_settings:readSetting("screensaver_type"))
+end
+
+--- The book the sleep screen is about: the open book (with live percent)
+-- or the last opened file matched against the index.
+function Library:sleepCurrentBook()
+    local Sleep = require("librarysleep")
+    local book
+    if self.ui and self.ui.document and type(self.ui.document.file) == "string" then
+        book = self:currentBook()
+        local ds = self.ui.doc_settings
+        local live_pct = ds and tonumber(ds:readSetting("percent_finished"))
+        if book and live_pct then
+            local copy = {}
+            for k, v in pairs(book) do copy[k] = v end
+            copy.percent = live_pct
+            return copy
+        end
+        if book then return book end
+    end
+    local last = G_reader_settings:readSetting("lastfile")
+    if type(last) ~= "string" or last == "" then return nil end
+    local index = shared.index
+    if not index then
+        local ok, idx = pcall(self.ensureIndex, self)
+        if ok then index = idx end
+    end
+    if index then
+        book = Sleep.findBookForPath(index.books, index.by_path, last, Core.fileKey)
+        if not book and index.recordFor then
+            local ok, rec = pcall(index.recordFor, index, last)
+            if ok and rec then book = rec end
+        end
+        if book then return book end
+    end
+    local name = last:match("([^/]+)$") or last
+    return { path = last, name = name, title = Core.stem(name) }
+end
+
+--- Render <cache>/library_sleep.png for stats_card mode: current cover
+-- plus this week's reading time/pages and the streak (librarystats.lua).
+function Library:renderSleepStatsCard()
+    local Sleep = require("librarysleep")
+    local path = self:sleepPngPath()
+    if not path then return false end
+    local Stats = require("librarystats")
+    local summary
+    local ok, loaded = pcall(Stats.loadPath,
+        Stats.dbPath(DataStorage:getSettingsDir()), os.time(), Stats.weekStart(nil))
+    if ok and type(loaded) == "table" then summary = loaded end
+    local book = self:sleepCurrentBook()
+    local cover_bb
+    if book and book.path then
+        local okc, Covers = pcall(require, "librarycovers")
+        if okc and Covers.getStore then
+            local store = Covers.getStore()
+            if not store.scanned and store.scan then store:scan() end
+            local state, file = store:state(book)
+            if state == "cover" and file then cover_bb = Covers.loadThumb(file) end
+        end
+    end
+    local rendered = Sleep.renderStatsCard(path, Sleep.statsCardLines(summary, book), cover_bb)
+    if cover_bb and cover_bb.free then cover_bb:free() end
+    return rendered
+end
+
+--- Suspend is when the sleep screen must be fresh: re-render stats_card
+-- or refresh the cover_progress bottom pill right before KOReader sleeps.
+function Library:onSuspend()
+    local mode = self:sleepMode()
+    if mode == "stats_card" then
+        pcall(function() self:renderSleepStatsCard() end)
+    elseif mode == "cover_progress" then
+        pcall(function()
+            local Sleep = require("librarysleep")
+            Sleep.refreshProgressMessage(readerSettings(), self:sleepCurrentBook(), _("Reading in progress"))
+        end)
+    end
+end
+
+--- Turn the sleep screen on (cover) or off (menu and Controls panel).
+-- v0.8.1 behaviour, now routed through the Sleep Screen Studio modes:
+-- on is "cover", off restores the snapshot taken when it was turned on.
+function Library:toggleSleepCover()
+    if self:sleepCoverIsOn() then
+        self:setSleepMode("off")
+    else
+        self:setSleepMode("cover")
+    end
+end
+
+--- Show the mode menu outside the ☰ menu too (Controls panel long-press
+-- on the Cover sleep toggle).
+function Library:showSleepModeMenu(view)
+    local Sleep = require("librarysleep")
+    local dialog
+    local function close() if dialog then self:closeOverLibrary(dialog, view) end end
+    local buttons = {}
+    for _i, mode in ipairs(Sleep.MODES) do
+        local m = mode
+        table.insert(buttons, { {
+            text = (self:sleepMode() == m and "✓ " or "") .. _(Sleep.MODE_LABELS[m]),
+            callback = function() close(); self:setSleepMode(m) end,
+        } })
+    end
+    dialog = ButtonDialog:new{
+        title = _("Sleep screen"),
+        title_align = "center",
+        buttons = buttons,
+    }
+    self:showOverLibrary(dialog, view)
+end
+
+--- ☰ → Library → Sleep screen (Sleep Screen Studio). Modes: KOReader's
+-- own sleep screen, the last book's full-bleed cover, the cover with a
+-- progress pill, or a stats card rendered fresh on suspend. Choosing a
+-- mode snapshots the screensaver settings in force; Off restores them.
 function Library:sleepCoverMenu()
+    local Sleep = require("librarysleep")
+    local items = {}
+    for _i, mode in ipairs(Sleep.MODES) do
+        local m = mode
+        table.insert(items, {
+            text = _(Sleep.MODE_LABELS[m]),
+            radio = true,
+            checked_func = function() return self:sleepMode() == m end,
+            callback = function() self:setSleepMode(m) end,
+        })
+    end
     return {
-        text = _("Sleep screen: cover of last book"),
-        help_text = _("When the device sleeps, show the cover of the book you read last, also when you are in the Library or the file browser. This turns on KOReader's own \"Show book cover on sleep screen\" (Settings → Screen → Sleep screen). If the book has no cover, KOReader shows its usual sleep screen image. Turning this off brings back the sleep screen you had before."),
-        checked_func = function() return self:sleepCoverIsOn() end,
-        callback = function() self:toggleSleepCover() end,
+        text = _("Sleep screen"),
+        help_text = _("What the device shows while it sleeps. Book cover is KOReader's own cover sleep screen, full-bleed. Cover + progress adds the book's progress as a message at the bottom. Stats card renders the current cover with this week's reading time and your streak, refreshed every time the device sleeps. Off brings back the sleep screen you had before."),
+        sub_item_table = items,
     }
 end
 
@@ -3836,6 +4251,15 @@ function Library:addToMainMenu(menu_items)
             self:afterCloseMenu(),
             self:onStartupMenu(),
             {
+                text = _("Book finished celebration"),
+                help_text = _("Show a celebration card with your reading time, pages and pace, a star rating and the next book in the series when you finish a book. The book is marked finished either way."),
+                checked_func = function() return self.settings.show_book_finished ~= false end,
+                callback = function()
+                    self.settings.show_book_finished = self.settings.show_book_finished == false
+                    self:saveSettings()
+                end,
+            },
+            {
                 text_func = function()
                     return T(_("Library folder: %1"), BD.dirpath(filemanagerutil.abbreviate(self:getRoot())))
                 end,
@@ -3954,6 +4378,7 @@ function Library:addToMainMenu(menu_items)
                 end,
             },
             self:statusStyleMenu(),
+            self:themeMenu(),
             {
                 text_func = function()
                     local size = require("librarystatus").barSize(self.settings)

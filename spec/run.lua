@@ -71,7 +71,10 @@ require("librarysettings_spec") -- library_plugin settings backup files
 require("librarydedupe_spec") -- duplicate files, grouped copies, skipped folders and types
 require("libraryreturn_spec") -- close straight to the Library; startup choice
 require("libraryreadinglog_spec") -- reading log totals, streak, and every way in
+require("librarytheme_spec") -- Colorsoft / Kaleido 3 theme engine, vivid boost, accents
+require("libraryfinished_spec") -- book finished celebration: stats, next-up, star rating
 require("librarysimpleui_spec") -- opt-in SimpleUI navigation action
+require("librarysleep_spec") -- Sleep Screen Studio modes, snapshot/restore
 require("librarytransfer_spec") -- QR Wi-Fi "Send to Reader" book drop (#44)
 
 io.write("\n")
