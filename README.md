@@ -7,9 +7,31 @@ Library GUI (`library.koplugin`) is a KOReader plugin that replaces the file bro
 
 It sits alongside KOReader's file browser, History and Collections. It never moves or renames your books, and closing it takes you back to the normal file browser. An optional Reading log home page, off by default, shows Continue reading and weekly stats from KOReader's own reading statistics.
 
-<p align="center"><img src="docs/screenshots/v050-widgets.png" width="420" alt="Books tab with Continue Reading and Favorites above the cover grid and one A–Z column on the right"></p>
+<p align="center"><img src="docs/screenshots/v100-colorsoft-home.png" width="420" alt="Library GUI v1.0.0 on Kindle Colorsoft with Kaleido 3 teal accents, Cover Vivid Boost, progress bars, and amber-rimmed New pills"></p>
 
-The home-screen layout follows design ideas from [@drkhn1234](https://gitlab.com/drkhn1234), the first outside contributor. The current release is [v1.0.0](https://github.com/voantony/koreader-library-gui/releases/tag/v1.0.0) (2 December 2026), adding a Colorsoft / Kaleido 3 theme engine & Cover Vivid Boost, Editorial Book Details cards with 1–5 star ratings, Book Finished celebration & Next-Up modal, Sleep Screen Studio & Smart Discovery widgets, Multi-Profile Reading Presets, QR Wi-Fi Send to Reader, and a Color Highlights & Notes Hub. The shots in this section are from the KOReader emulator at the Kindle Colorsoft size (1264×1680).
+The home-screen layout follows design ideas from [@drkhn1234](https://gitlab.com/drkhn1234), the first outside contributor. The current release is [v1.0.0](https://github.com/voantony/koreader-library-gui/releases/tag/v1.0.0) (2 December 2026). The shots below are from the KOReader emulator at the Kindle Colorsoft size (1264×1680).
+
+## What's new in v1.0.0 (Colorsoft / Kaleido 3)
+
+- **Colorsoft / Kaleido 3 theme & Cover Vivid Boost** (**☰ → Theme**): auto-enables muted jewel-tone colour accents (`Colorsoft`, `Forest`, `Terracotta`, `Ocean`, or `Monochrome`) on colour screens while keeping B&W e-ink screens and night mode pure grayscale. Cover Vivid Boost (`Auto` / `Off` / `Subtle` / `Vivid`) gently lifts cover saturation without tinting B&W covers.
+- **Editorial Book Details card & 1–5 star ratings**: rounded two-column card with an adaptive cover-sampled accent CTA pill (`Continue` / `Open`), interactive 1–5 star ratings saved to KOReader's sidecar (`summary.rating`), compact metadata pills (`EPUB · 312 pages · 420 KB`), and rounded action buttons.
+- **Book Finished celebration & Next-Up modal**: shows reading time, pages and pace, an interactive star rating row, and a one-tap **Read next** card for the next book in the series when you finish a book.
+- **Sleep Screen Studio & Smart Discovery widgets**: four sleep screen modes (**Off**, **Book cover**, **Cover + progress**, **Reading stats card**) plus three smart home widgets (**Next in series**, **Finish tonight**, **Forgotten gems**).
+- **Multi-Profile Reading Presets**: tap **Readability** in the top reader bar for 1-tap Readability / Undo, or hold it (or open **☰ → Library → Reading presets**) for **Daylight Crisp**, **Bedtime Warm**, **Comic / Manga** (every-page refresh, works on PDFs/comics too), **Save current as Custom**, and **Restore original settings**.
+- **QR Wi-Fi "Send to Reader"** (**☰ → Receive books over Wi-Fi**): local on-device web drop page with a scannable QR code, one-time token, drag-and-drop uploads, automatic rescan, and 10-minute idle shutdown.
+- **Color Highlights & Notes Hub** (**☰ → Highlights**): cross-book highlight browser with Kaleido 3 colour accent bars, filter chips, live search, tap-to-jump into the book, and Markdown export.
+
+| Editorial Book Details & Star Ratings | Colorsoft Reading Log | Colorsoft Controls Panel |
+|---|---|---|
+| ![Editorial Book Details card with adaptive cover accent and 1–5 star ratings](docs/screenshots/v100-details-card.png) | ![Colorsoft Reading Log with multi-colour rings and adaptive hero progress bar](docs/screenshots/v100-reading-log.png) | ![Colorsoft Controls panel with teal Brightness, amber Warmth, and tinted toggles](docs/screenshots/v100-controls-panel.png) |
+
+| Color Highlights & Notes Hub | Book Finished Celebration | QR Wi-Fi Send to Reader |
+|---|---|---|
+| ![Color Highlights & Notes Hub with colour-coded accent bars and filter chips](docs/screenshots/v100-highlights-hub.png) | ![Book Finished celebration modal with reading stats, stars, and next book](docs/screenshots/v100-finished-modal.png) | ![QR Wi-Fi Send to Reader dialog with scannable QR and local upload URL](docs/screenshots/v100-transfer-qr.png) |
+
+| Themed Top Reader Bar | Multi-Profile Reading Presets | Colorsoft Home Grid |
+|---|---|---|
+| ![Top reader bar with Colorsoft teal active Readability/Undo tile](docs/screenshots/v100-presets-bar.png) | ![Multi-Profile Reading Presets picker opened by holding Readability](docs/screenshots/v100-presets-dialog.png) | ![Colorsoft home grid with jewel-tone accents and Cover Vivid Boost](docs/screenshots/v100-colorsoft-home.png) |
 
 ## Home screen
 
