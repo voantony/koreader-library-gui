@@ -378,7 +378,7 @@ function Transfer.uploadPage(token)
         "input.addEventListener('change',function(){for(var i=0;i<input.files.length;i++)send(input.files[i]);input.value='';});\n",
         "['dragenter','dragover'].forEach(function(ev){drop.addEventListener(ev,function(e){e.preventDefault();drop.className='over';});});\n",
         "['dragleave','drop'].forEach(function(ev){drop.addEventListener(ev,function(e){e.preventDefault();drop.className='';});});\n",
-        "drop.addEventListener('drop',function(e){var f=e.dataTransfer.files;for(var i=0;i<f.length;i++)send(f[i]);});\n",
+        "drop.addEventListener('drop',function(e){e.preventDefault();drop.className='';var f=e.dataTransfer.files;for(var i=0;i<f.length;i++)send(f[i]);});\n",
         "</script>\n</body>\n</html>\n",
     })
 end
@@ -434,6 +434,19 @@ local function rescanLibrary(plugin)
     end
 end
 
+local function urandomByteSource()
+    local f = io.open("/dev/urandom", "rb")
+    if not f then return nil end
+    local bytes = f:read(Transfer.TOKEN_LENGTH)
+    f:close()
+    if type(bytes) ~= "string" or #bytes < Transfer.TOKEN_LENGTH then return nil end
+    local idx = 0
+    return function()
+        idx = idx + 1
+        return bytes:byte(idx) or 0
+    end
+end
+
 --- Start the server. opts = { plugin=, dest_dir=, on_received=fn(count, name),
 -- on_stopped=fn() }. Returns a Server, or nil + error message.
 function Transfer.startServer(opts)
@@ -449,11 +462,14 @@ function Transfer.startServer(opts)
     if not listened then tcp:close(); return nil, tostring(lerr) end
     tcp:settimeout(0)
     local _, port = tcp:getsockname()
-    math.randomseed(os.time() + math.floor(os.clock() * 1000) % 100000)
+    local rand_src = urandomByteSource()
+    if not rand_src then
+        math.randomseed(os.time() + math.floor(os.clock() * 1000) % 100000)
+    end
     local self = setmetatable({
         sock = tcp,
         port = tonumber(port),
-        token = Transfer.newToken(),
+        token = Transfer.newToken(rand_src),
         plugin = opts.plugin,
         dest_dir = opts.dest_dir,
         on_received = opts.on_received,
@@ -492,10 +508,20 @@ function Server:schedule()
     end)
 end
 
+local function abortClient(client)
+    if client and client.abort_part then
+        pcall(client.abort_part)
+        client.abort_part = nil
+    end
+end
+
 function Server:stop(reason)
     if not self.running then return end
     self.running = false
-    for _, client in ipairs(self.clients) do pcall(function() client.sock:close() end) end
+    for _, client in ipairs(self.clients) do
+        abortClient(client)
+        pcall(function() client.sock:close() end)
+    end
     self.clients = {}
     if self.sock then pcall(function() self.sock:close() end); self.sock = nil end
     if self._standby_held then
@@ -530,7 +556,11 @@ function Server:poll()
 end
 
 local function sendAndClose(client, response)
-    pcall(function() client.sock:send(response) end)
+    abortClient(client)
+    pcall(function()
+        client.sock:settimeout(2)
+        client.sock:send(response)
+    end)
     pcall(function() client.sock:close() end)
     return false -- no longer alive
 end
@@ -538,7 +568,11 @@ end
 -- Returns true while the client is still being served.
 function Server:serviceClient(client)
     local data, err, partial = client.sock:receive(Transfer.CHUNK)
-    if data == nil and err == "closed" then return false end
+    if data == nil and err == "closed" then
+        abortClient(client)
+        pcall(function() client.sock:close() end)
+        return false
+    end
     local chunk = data or partial or ""
     if chunk == "" then return true end -- timeout: nothing yet, keep waiting
     self.last_activity = os.time()
@@ -577,7 +611,14 @@ function Server:serviceClient(client)
         if not boundary then
             return sendAndClose(client, Transfer.httpResponse(400, "no multipart boundary"))
         end
-        client.remaining = tonumber(headers["content-length"]) or 0
+        local content_len = tonumber(headers["content-length"])
+        if not content_len or content_len <= 0 then
+            return sendAndClose(client, Transfer.httpResponse(400, "missing content-length"))
+        end
+        if headers["expect"] and headers["expect"]:lower() == "100-continue" then
+            pcall(function() client.sock:send("HTTP/1.1 100 Continue\r\n\r\n") end)
+        end
+        client.remaining = content_len
         client.parser = Transfer.newMultipart(boundary, self:partCallbacks(client))
         client.state = "body"
         local first = client.buf
@@ -608,12 +649,20 @@ function Server:feedClient(client, chunk)
 end
 
 -- Multipart callbacks that write into dest_dir with sanitized, validated,
--- collision-free names, one open file at a time.
+-- collision-free names, atomically via a .part temp file so a dropped Wi-Fi
+-- upload never leaves a truncated book behind.
 function Server:partCallbacks(client)
     local server = self
-    local handle = nil
+    local handle, part_path, final_path = nil, nil, nil
+    local function cleanupPart()
+        if handle then pcall(handle.close, handle); handle = nil end
+        if part_path then pcall(os.remove, part_path); part_path = nil end
+        final_path = nil
+    end
+    client.abort_part = cleanupPart
     return {
         on_part = function(info)
+            cleanupPart()
             if not info.is_file or not info.filename or info.filename == "" then
                 return nil
             end
@@ -628,17 +677,30 @@ function Server:partCallbacks(client)
             name = Transfer.uniqueName(name, function(candidate)
                 return lfs.attributes(dest .. "/" .. candidate, "mode") == "file"
             end)
-            local f = io.open(dest .. "/" .. name, "wb")
+            final_path = dest .. "/" .. name
+            part_path = final_path .. ".part"
+            local f = io.open(part_path, "wb")
             if not f then
+                part_path, final_path = nil, nil
                 client.rejected_here[#client.rejected_here + 1] = name
                 return nil
             end
             handle = f
             info.saved_as = name
-            return function(bytes) f:write(bytes) end
+            return function(bytes)
+                if handle then handle:write(bytes) end
+            end
         end,
         on_part_end = function(info)
             if handle then handle:close(); handle = nil end
+            if part_path and final_path then
+                local renamed = os.rename(part_path, final_path)
+                if not renamed then
+                    pcall(os.remove, part_path)
+                    info.saved_as = nil
+                end
+                part_path, final_path = nil, nil
+            end
             if info.saved_as then
                 client.saved_here[#client.saved_here + 1] = info.saved_as
                 server.saved[#server.saved + 1] = info.saved_as
@@ -747,6 +809,9 @@ function Transfer.showDialog(plugin, view)
         children[#children + 1] = VerticalSpan:new{ width = Size.padding.large }
         children[#children + 1] = Button:new{
             text = _("Stop"),
+            width = math.floor(Screen:getWidth() * 0.36),
+            radius = Size.radius.window,
+            padding = Size.padding.default,
             callback = function()
                 dialog.server:stop()
                 dialog.plugin:closeOverLibrary(dialog, dialog.view)
@@ -756,6 +821,7 @@ function Transfer.showDialog(plugin, view)
             dimen = self.dimen,
             FrameContainer:new{
                 background = Blitbuffer.COLOR_WHITE,
+                radius = Screen:scaleBySize(14),
                 padding = Size.padding.large,
                 VerticalGroup:new(children),
             },
