@@ -3795,6 +3795,27 @@ function Core.azLayout(settings)
     return "one"
 end
 
+Core.AZ_STYLES = { "bold", "regular", "small" }
+
+local AZ_LETTER_SPECS = {
+    bold    = { bold = true,  scale = 1.0,  floor = 16, cap = 26 },
+    regular = { bold = false, scale = 0.92, floor = 14, cap = 22 },
+    small   = { bold = false, scale = 0.68, floor = 11, cap = 16 },
+}
+
+--- Letter style for the A–Z strip: "bold" (default, the original look),
+-- "regular" (non-bold), or "small" (smaller and non-bold).
+function Core.azStyle(settings)
+    local style = type(settings) == "table" and settings.az_style
+    if AZ_LETTER_SPECS[style] then return style end
+    return "bold"
+end
+
+--- Font weight and size bounds for an A–Z strip letter style.
+function Core.azLetterSpec(style)
+    return AZ_LETTER_SPECS[style] or AZ_LETTER_SPECS.bold
+end
+
 --- True only when the reader asked a letter tap to leave an expanded
 -- shelf expanded. Off by default: a letter tap collapses it, as a page
 -- turn does. The swipe that expands the shelf still works afterwards.

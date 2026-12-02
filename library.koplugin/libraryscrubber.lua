@@ -170,7 +170,9 @@ function Scrubber:paintStrip(bb, x, y)
     local edge_pad = math.max(1, math.floor(w * 0.08))
     local glyph_w = math.max(1, w - inset - edge_pad)
     local glyph_x = self.side == "left" and (x + edge_pad) or (x + inset)
-    local face_px = self:nominalSize(math.max(14, math.floor(h / n) - 2), 16, 26)
+    local spec = Core.azLetterSpec(self.az_style)
+    local slot_px = math.max(10, math.floor((math.floor(h / n) - 2) * spec.scale))
+    local face_px = self:nominalSize(slot_px, spec.floor, spec.cap)
     local face = Font:getFace("cfont", face_px)
     local dot_face = Font:getFace("cfont", self:nominalSize(10, 10, 14))
     local highlight = self.bubble_letter
@@ -178,7 +180,7 @@ function Scrubber:paintStrip(bb, x, y)
         local sy = y + math.floor((i - 1) * h / n)
         local sh = math.floor(i * h / n) - math.floor((i - 1) * h / n)
         if mark.dot then
-            local widget, sz = textSize(dot_face, "·", true, C.COLOR_GRAY_6, C.COLOR_WHITE)
+            local widget, sz = textSize(dot_face, "·", spec.bold, C.COLOR_GRAY_6, C.COLOR_WHITE)
             widget:paintTo(bb, glyph_x + math.floor((glyph_w - sz.w) / 2), sy + math.floor((sh - sz.h) / 2))
             widget:free()
         elseif type(mark.letter) == "string" and mark.letter ~= "" then
@@ -196,7 +198,7 @@ function Scrubber:paintStrip(bb, x, y)
                 Theme.paintRoundedRect(bb, glyph_x + 2, sy + pad, box_w, box_h, bg,
                     math.min(math.floor(sh / 2), math.floor(box_w / 2), math.floor(box_h / 2)))
             end
-            local widget, sz = textSize(face, letter, true, fg, hot and bg or C.COLOR_WHITE)
+            local widget, sz = textSize(face, letter, hot or spec.bold, fg, hot and bg or C.COLOR_WHITE)
             local tx = glyph_x + math.floor((glyph_w - (sz.w or 0)) / 2)
             local ty = sy + math.floor((sh - (sz.h or 0)) / 2)
             widget:paintTo(bb, tx, ty)
