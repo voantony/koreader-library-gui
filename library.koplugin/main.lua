@@ -76,6 +76,9 @@ local DEFAULTS = {
     simple_reader_menu = true,  -- kept in step with top_tap; false is the old checkbox for KOReader's menu
     simpleui_library = false,   -- "Use as SimpleUI library page": a SimpleUI nav action (librarysimpleui.lua)
     bezel_lift = true,          -- Colorsoft: lift KOReader's status bar above the bezel (librarybezel.lua)
+    -- theme_mode: nil or "auto" (default) | "color" | "mono" (librarytheme.lua)
+    -- theme_palette: nil or "colorsoft" (default) | "forest" | "terracotta" | "ocean" | "mono"
+    -- cover_vivid: nil or "auto" (default) | "off" | "subtle" | "vivid"
     -- bezel_prev: the status bar's bottom margin from before we lifted it
     footer_page_total = true,   -- reader status bar: page out of total, short tap cycle (libraryfooter.lua)
     -- footer_page_total_prev: the status bar view from before we switched it
@@ -212,6 +215,138 @@ function Library:showStatusStyleDialog(view)
     end
     dialog = ButtonDialog:new{
         title = _("Clock and battery"),
+        title_align = "center",
+        buttons = rows,
+    }
+    self:showOverLibrary(dialog, view)
+end
+
+local THEME_MODE_LABEL = {
+    auto = _("Auto (colour on colour screens)"),
+    color = _("Colour"),
+    mono = _("Monochrome"),
+}
+
+local THEME_PALETTE_LABEL = {
+    colorsoft = _("Colorsoft"),
+    forest = _("Forest"),
+    terracotta = _("Terracotta"),
+    ocean = _("Ocean"),
+    mono = _("Monochrome"),
+}
+
+local COVER_VIVID_LABEL = {
+    auto = _("Auto (subtle on colour screens)"),
+    off = _("Off"),
+    subtle = _("Subtle"),
+    vivid = _("Vivid"),
+}
+
+--- The resolved theme tokens for the current settings and screen.
+function Library:themeTokens()
+    local ok, Theme = pcall(require, "librarytheme")
+    if ok and type(Theme) == "table" and Theme.current then
+        local ok_c, tokens = pcall(Theme.current)
+        if ok_c and type(tokens) == "table" then return tokens end
+    end
+    return { theme_mode = "auto", palette = "mono", cover_vivid = "off", color_enabled = false }
+end
+
+--- Set one theme setting, save, and repaint the Library (covers under a
+-- new vivid profile are extracted again under their versioned keys).
+function Library:applyThemeSetting(key, value, view)
+    self.settings[key] = value
+    self:saveSettings()
+    local target = view or shared.view
+    if key == "cover_vivid" or key == "theme_mode" then
+        local okc, Covers = pcall(require, "librarycovers")
+        if okc and type(Covers) == "table" then
+            if Covers.cancel then pcall(Covers.cancel) end
+            if Covers.getStore then pcall(Covers.getStore) end
+        end
+        if target and target.cover_cache and target.cover_cache.clear then
+            target.cover_cache:clear()
+        end
+        if shared.reading_log and shared.reading_log.cover_cache and shared.reading_log.cover_cache.clear then
+            shared.reading_log.cover_cache:clear()
+        end
+    end
+    if target and target.refreshBody then target:refreshBody(true, "tab") end
+    if shared.reading_log and shared.reading_log.rebuild then
+        pcall(shared.reading_log.rebuild, shared.reading_log)
+    end
+end
+
+--- ☰ → Library → Theme, as a main-menu submenu (radio items).
+function Library:themeMenu()
+    local function radio(key, value, label)
+        return {
+            text = label,
+            radio = true,
+            checked_func = function()
+                local tokens = self:themeTokens()
+                if key == "theme_mode" then return tokens.theme_mode == value end
+                if key == "theme_palette" then
+                    local raw = self.settings.theme_palette
+                    return (require("librarytheme").PALETTES[raw] and raw or "colorsoft") == value
+                end
+                local raw = self.settings.cover_vivid
+                return (raw == "off" or raw == "subtle" or raw == "vivid") and raw == value or (value == "auto" and raw ~= "off" and raw ~= "subtle" and raw ~= "vivid")
+            end,
+            callback = function() self:applyThemeSetting(key, value) end,
+        }
+    end
+    local items = { { text = _("Colour mode"), separator = true } }
+    for _i, mode in ipairs({ "auto", "color", "mono" }) do
+        items[#items + 1] = radio("theme_mode", mode, THEME_MODE_LABEL[mode])
+    end
+    items[#items].separator = true
+    items[#items + 1] = { text = _("Palette"), separator = true }
+    for _i, name in ipairs({ "colorsoft", "forest", "terracotta", "ocean", "mono" }) do
+        items[#items + 1] = radio("theme_palette", name, THEME_PALETTE_LABEL[name])
+    end
+    items[#items].separator = true
+    items[#items + 1] = { text = _("Cover vivid boost"), separator = true }
+    for _i, profile in ipairs({ "auto", "off", "subtle", "vivid" }) do
+        items[#items + 1] = radio("cover_vivid", profile, COVER_VIVID_LABEL[profile])
+    end
+    return {
+        text = _("Theme"),
+        help_text = _("Colour accents tuned for the Kindle Colorsoft (Kaleido 3). Auto uses colour only on a colour screen; monochrome screens, night mode and the Monochrome palette keep the original grayscale look. Cover vivid boost gently lifts cover saturation, under its own thumbnail cache keys."),
+        sub_item_table = items,
+    }
+end
+
+--- The same Theme choices, as a dialog, from the Library's own ☰ menu.
+function Library:showThemeDialog(view)
+    local dialog
+    local function close() self:closeOverLibrary(dialog, view) end
+    local tokens = self:themeTokens()
+    local rows = {}
+    local function row(key, value, label, current)
+        rows[#rows + 1] = {{
+            text = (current == value and "✓ " or "") .. label,
+            callback = function()
+                close()
+                self:applyThemeSetting(key, value, view)
+            end,
+        }}
+    end
+    for _i, mode in ipairs({ "auto", "color", "mono" }) do
+        row("theme_mode", mode, _("Colour mode: ") .. THEME_MODE_LABEL[mode], tokens.theme_mode)
+    end
+    local palette_now = self.settings.theme_palette
+    if not require("librarytheme").PALETTES[palette_now] then palette_now = "colorsoft" end
+    for _i, name in ipairs({ "colorsoft", "forest", "terracotta", "ocean", "mono" }) do
+        row("theme_palette", name, _("Palette: ") .. THEME_PALETTE_LABEL[name], palette_now)
+    end
+    local vivid_now = self.settings.cover_vivid
+    if vivid_now ~= "off" and vivid_now ~= "subtle" and vivid_now ~= "vivid" then vivid_now = "auto" end
+    for _i, profile in ipairs({ "auto", "off", "subtle", "vivid" }) do
+        row("cover_vivid", profile, _("Cover vivid boost: ") .. COVER_VIVID_LABEL[profile], vivid_now)
+    end
+    dialog = ButtonDialog:new{
+        title = _("Theme"),
         title_align = "center",
         buttons = rows,
     }
@@ -2432,6 +2567,15 @@ function Library:showLibraryMenu(view)
     })
     table.insert(buttons, {
         {
+            text = _("Theme"),
+            callback = function()
+                close()
+                self:showThemeDialog(view)
+            end,
+        },
+    })
+    table.insert(buttons, {
+        {
             text = T(_("Clock and battery: %1"), self:statusStyleLabel()),
             callback = function()
                 close()
@@ -4059,6 +4203,7 @@ function Library:addToMainMenu(menu_items)
                 end,
             },
             self:statusStyleMenu(),
+            self:themeMenu(),
             {
                 text_func = function()
                     local size = require("librarystatus").barSize(self.settings)
