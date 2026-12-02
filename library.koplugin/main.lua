@@ -833,7 +833,9 @@ function Library:onDispatcherRegisterActions()
     D:registerAction("library_next_in_series",
         { category = "none", event = "LibraryNextInSeries", title = _("Next in series"), reader = true })
     D:registerAction("library_prev_in_series",
-        { category = "none", event = "LibraryPrevInSeries", title = _("Previous in series"), reader = true, separator = true })
+        { category = "none", event = "LibraryPrevInSeries", title = _("Previous in series"), reader = true })
+    D:registerAction("library_reading_presets",
+        { category = "none", event = "ShowReadingPresets", title = _("Reading presets"), reader = true, separator = true })
 end
 
 --- SimpleUI's quick-action registry, when that plugin is installed.
@@ -4599,6 +4601,11 @@ function Library:addToMainMenu(menu_items)
                 end,
             },
             self:topTapMenu(),
+            {
+                text = _("Reading presets"),
+                help_text = _("Switch between Daylight Crisp, Bedtime Warm, Comic / Manga, or your saved Custom preset (contrast, font weight, spacing, margins, full refresh, frontlight, warmth and night mode). Hold Readability in the top reader bar to open this directly."),
+                callback = function() self:showReadingPresetsDialog() end,
+            },
             self:bezelLiftMenuItem(),
             self:footerPageTotalMenuItem(),
             self:flashGhostingMenu(),
@@ -4707,10 +4714,11 @@ function Library:simpleMenuActions()
         search = { label = _("Search"), icon = "appbar.search", run = send("ShowFulltextSearchInput") },
         -- KOReader's own bottom panel: font, size, margins, spacing
         font = { label = _("Font & size"), glyph = "Aa", bold_glyph = true, run = send("ShowConfigMenu") },
-        -- one tap: darker, bolder, roomier text; tap again to undo (libraryreadability.lua)
+        -- one tap: darker, bolder, roomier text; tap again to undo; hold: reading presets picker (libraryreadability.lua)
         readability = { label = _("Readability"), label_on = _("Undo"), glyph = "A+", bold_glyph = true,
             on = function() return self:readabilityIsOn() end,
-            run = function() self:toggleReadability() end },
+            run = function() self:toggleReadability() end,
+            hold = function() self:showReadingPresetsDialog() end },
         light = { label = _("Light"), glyph = "\u{EC98}",
             run = function()
                 if not self:openControls() then
@@ -4837,8 +4845,42 @@ function Library:readabilityState()
     return ds and ds:readSetting("library_readability")
 end
 
+function Library:readingPresetState()
+    local ds = self.ui and self.ui.doc_settings
+    if ds and type(ds.readSetting) == "function" then
+        return ds:readSetting("library_readability")
+    end
+    return self.settings and self.settings.reading_preset_state or nil
+end
+
+function Library:saveReadingPresetState(state)
+    local ds = self.ui and self.ui.doc_settings
+    if ds and type(ds.saveSetting) == "function" then
+        if state == nil then
+            if type(ds.delSetting) == "function" then ds:delSetting("library_readability") end
+        else
+            ds:saveSetting("library_readability", state)
+        end
+        return
+    end
+    if self.settings then
+        self.settings.reading_preset_state = state
+        self:saveSettings()
+    end
+end
+
 function Library:readabilityIsOn()
     return require("libraryreadability").isOn(self:readabilityState())
+end
+
+--- Hardware frontlight bounds (fl_min, fl_max), or nil when unavailable.
+function Library:readingLightBounds()
+    if not Device:hasFrontlight() then return nil end
+    local ok, p = pcall(Device.getPowerDevice, Device)
+    if not ok or type(p) ~= "table" then return nil end
+    local lo, hi = tonumber(p.fl_min), tonumber(p.fl_max)
+    if not lo or not hi or hi <= lo then return nil end
+    return { fl_min = lo, fl_max = hi }
 end
 
 --- The book's current values, read from KOReader.
@@ -4862,40 +4904,109 @@ function Library:readabilitySnapshot()
     return s
 end
 
+--- Full reading preset snapshot: typography (when reflowable) + refresh rate +
+-- frontlight intensity/warmth + night mode.
+function Library:readingPresetSnapshot()
+    local s = self:readabilityAvailable() and self:readabilitySnapshot() or {}
+    if s.full_refresh_count == nil and type(UIManager.getRefreshRate) == "function" then
+        local ok, rate = pcall(UIManager.getRefreshRate, UIManager)
+        if ok and tonumber(rate) then s.full_refresh_count = tonumber(rate) end
+    end
+    if Device:hasFrontlight() then
+        local ok, p = pcall(Device.getPowerDevice, Device)
+        if ok and type(p) == "table" and type(p.frontlightIntensity) == "function" then
+            local ok_i, v = pcall(p.frontlightIntensity, p)
+            if ok_i and tonumber(v) then s.frontlight_intensity = tonumber(v) end
+        end
+    end
+    if Device:hasNaturalLight() then
+        local ok, p = pcall(Device.getPowerDevice, Device)
+        if ok and type(p) == "table" and type(p.frontlightWarmth) == "function" then
+            local ok_w, v = pcall(p.frontlightWarmth, p)
+            if ok_w and tonumber(v) then s.frontlight_warmth = tonumber(v) end
+        end
+    end
+    if G_reader_settings and type(G_reader_settings.isTrue) == "function" then
+        s.night_mode = G_reader_settings:isTrue("night_mode") and true or false
+    end
+    return s
+end
+
 --- Set values the way KOReader's own bottom menu does: its events (which
 -- also update the book's saved options), wrapped in BatchedUpdate so the
--- book is laid out again once, not once per setting.
+-- book is laid out again once, not once per setting. Also applies refresh
+-- rate, frontlight, warmth and night mode when present in `ch`.
 function Library:applyReadabilityValues(ch)
+    if type(ch) ~= "table" then return end
     local ui = self.ui
-    local c = ui.document.configurable
-    local function send(name, ...) ui:handleEvent(Event:new(name, ...)) end
-    send("BatchedUpdate")
-    if ch.font_gamma ~= nil then send("SetFontGamma", ch.font_gamma) end
-    if ch.font_base_weight ~= nil then send("SetFontBaseWeight", ch.font_base_weight) end
-    if ch.line_spacing ~= nil then send("SetLineSpace", ch.line_spacing) end
-    if ch.h_page_margins ~= nil or ch.t_page_margin ~= nil or ch.b_page_margin ~= nil then
-        local h = ch.h_page_margins or c.h_page_margins or { 10, 10 }
-        local t = ch.t_page_margin ~= nil and ch.t_page_margin or c.t_page_margin
-        local b = ch.b_page_margin ~= nil and ch.b_page_margin or c.b_page_margin
-        -- the bottom menu stores these itself; events alone do not
-        c.h_page_margins = { h[1], h[2] }
-        c.t_page_margin, c.b_page_margin = t, b
-        send("SetPageHorizMargins", { h[1], h[2] })
-        send("SetPageTopAndBottomMargin", { t, b })
+    local has_typo = ch.font_gamma ~= nil or ch.font_base_weight ~= nil or ch.line_spacing ~= nil
+        or ch.h_page_margins ~= nil or ch.t_page_margin ~= nil or ch.b_page_margin ~= nil
+        or ch.sync_t_b_page_margins ~= nil or ch.hyphenation ~= nil
+    if has_typo and self:readabilityAvailable() then
+        local c = ui.document.configurable
+        local function send(name, ...) ui:handleEvent(Event:new(name, ...)) end
+        send("BatchedUpdate")
+        if ch.font_gamma ~= nil then send("SetFontGamma", ch.font_gamma) end
+        if ch.font_base_weight ~= nil then send("SetFontBaseWeight", ch.font_base_weight) end
+        if ch.line_spacing ~= nil then send("SetLineSpace", ch.line_spacing) end
+        if ch.h_page_margins ~= nil or ch.t_page_margin ~= nil or ch.b_page_margin ~= nil then
+            local h = ch.h_page_margins or c.h_page_margins or { 10, 10 }
+            local t = ch.t_page_margin ~= nil and ch.t_page_margin or c.t_page_margin
+            local b = ch.b_page_margin ~= nil and ch.b_page_margin or c.b_page_margin
+            -- the bottom menu stores these itself; events alone do not
+            c.h_page_margins = { h[1], h[2] }
+            c.t_page_margin, c.b_page_margin = t, b
+            send("SetPageHorizMargins", { h[1], h[2] })
+            send("SetPageTopAndBottomMargin", { t, b })
+        end
+        if ch.sync_t_b_page_margins ~= nil then
+            c.sync_t_b_page_margins = ch.sync_t_b_page_margins
+            if ui.typeset then ui.typeset.sync_t_b_page_margins = ch.sync_t_b_page_margins == 1 end
+        end
+        if ch.hyphenation ~= nil and ui.typography then
+            -- no event for this one: same two calls as KOReader's Hyphenation menu
+            ui.typography.hyphenation = ch.hyphenation
+            pcall(ui.document.setTextHyphenation, ui.document, ch.hyphenation)
+            send("UpdatePos")
+        end
+        send("BatchedUpdateDone")
     end
-    if ch.sync_t_b_page_margins ~= nil then
-        c.sync_t_b_page_margins = ch.sync_t_b_page_margins
-        if ui.typeset then ui.typeset.sync_t_b_page_margins = ch.sync_t_b_page_margins == 1 end
-    end
-    if ch.hyphenation ~= nil and ui.typography then
-        -- no event for this one: same two calls as KOReader's Hyphenation menu
-        ui.typography.hyphenation = ch.hyphenation
-        pcall(ui.document.setTextHyphenation, ui.document, ch.hyphenation)
-        send("UpdatePos")
-    end
-    send("BatchedUpdateDone")
     if ch.full_refresh_count ~= nil and type(UIManager.setRefreshRate) == "function" then
         UIManager:setRefreshRate(ch.full_refresh_count)
+    end
+    if ch.frontlight_intensity ~= nil and Device:hasFrontlight() then
+        local ok, p = pcall(Device.getPowerDevice, Device)
+        if ok and type(p) == "table" then
+            local v = tonumber(ch.frontlight_intensity)
+            local fl_min = tonumber(p.fl_min) or 0
+            if v then
+                if v <= fl_min and type(p.turnOffFrontlight) == "function" then
+                    pcall(p.turnOffFrontlight, p)
+                else
+                    if type(p.setIntensity) == "function" then pcall(p.setIntensity, p, v) end
+                    if type(p.isFrontlightOff) == "function" and p:isFrontlightOff()
+                            and type(p.turnOnFrontlight) == "function" then
+                        pcall(p.turnOnFrontlight, p)
+                    end
+                end
+                if type(p.updateResumeFrontlightState) == "function" then
+                    pcall(p.updateResumeFrontlightState, p)
+                end
+            end
+        end
+    end
+    if ch.frontlight_warmth ~= nil and Device:hasNaturalLight() then
+        local ok, p = pcall(Device.getPowerDevice, Device)
+        if ok and type(p) == "table" and type(p.setWarmth) == "function" then
+            local v = tonumber(ch.frontlight_warmth)
+            if v then pcall(p.setWarmth, p, v) end
+        end
+    end
+    if ch.night_mode ~= nil and G_reader_settings and type(G_reader_settings.isTrue) == "function" then
+        local cur_night = G_reader_settings:isTrue("night_mode") and true or false
+        if cur_night ~= (ch.night_mode and true or false) then
+            self:sendUIEvent(Event:new("ToggleNightMode"))
+        end
     end
 end
 
@@ -4904,25 +5015,159 @@ function Library:toggleReadability()
     if not self:readabilityAvailable() then return end
     local R = require("libraryreadability")
     local ds = self.ui.doc_settings
-    local cur = self:readabilitySnapshot()
     local state = self:readabilityState()
     local msg
     if R.isOn(state) then
-        local ch = R.restore(state, cur)
+        local ch
+        if state.profile then
+            ch = R.restoreProfile(state, self:readingPresetSnapshot())
+        else
+            ch = R.restore(state, self:readabilitySnapshot())
+        end
         ds:delSetting("library_readability")
         self:applyReadabilityValues(ch)
         msg = _("Readability off: this book's own settings are back.")
     else
+        local cur = self:readabilitySnapshot()
         local ch, new_state = R.apply(cur)
         if not ch then
             msg = _("This book already reads that way.")
         else
             ds:saveSetting("library_readability", new_state)
             self:applyReadabilityValues(ch)
-            msg = _("Readability on: darker, bolder text with more space. Tap Readability again to undo.")
+            msg = _("Readability on: darker, bolder text with more space. Tap Readability again to undo, or hold for presets.")
         end
     end
     self:showOverLibrary(InfoMessage:new{ text = msg, timeout = 2 })
+end
+
+local READING_PRESET_LABELS = {
+    daylight = _("Daylight Crisp"),
+    bedtime = _("Bedtime Warm"),
+    comic = _("Comic / Manga"),
+    custom = _("Custom"),
+}
+
+local READING_PRESET_HINTS = {
+    daylight = _("crisp text, cool light"),
+    bedtime = _("night mode, warm light"),
+    comic = _("every-page refresh, bright light"),
+    custom = _("saved settings"),
+}
+
+--- Apply a named multi-profile reading preset (daylight | bedtime | comic | custom).
+function Library:applyReadingPreset(profile_id)
+    local R = require("libraryreadability")
+    local custom = self.settings and self.settings.custom_reading_preset or nil
+    local cur = self:readingPresetSnapshot()
+    local bounds = self:readingLightBounds()
+    local existing = self:readingPresetState()
+    local label = READING_PRESET_LABELS[profile_id] or profile_id
+    if profile_id == "custom" and (type(custom) ~= "table" or next(custom) == nil) then
+        self:showOverLibrary(InfoMessage:new{ text = _("No custom preset saved yet."), timeout = 2 })
+        return false
+    end
+    local ch, new_state = R.applyProfile(profile_id, cur, custom, bounds, existing)
+    if not ch then
+        self:showOverLibrary(InfoMessage:new{ text = T(_("Already using %1."), label), timeout = 2 })
+        return false
+    end
+    self:saveReadingPresetState(new_state)
+    self:applyReadabilityValues(ch)
+    self:showOverLibrary(InfoMessage:new{ text = T(_("Reading preset: %1"), label), timeout = 2 })
+    return true
+end
+
+--- Save the current reading settings as the reusable Custom preset.
+function Library:saveCustomReadingPreset()
+    local R = require("libraryreadability")
+    local snap = R.captureCustom(self:readingPresetSnapshot())
+    if not snap then
+        self:showOverLibrary(InfoMessage:new{ text = _("Nothing to save."), timeout = 2 })
+        return false
+    end
+    self.settings = self.settings or {}
+    self.settings.custom_reading_preset = snap
+    self:saveSettings()
+    self:showOverLibrary(InfoMessage:new{ text = _("Saved current settings as Custom preset."), timeout = 2 })
+    return true
+end
+
+--- Restore the original settings saved before the active reading preset was applied.
+function Library:restoreReadingPreset()
+    local R = require("libraryreadability")
+    local state = self:readingPresetState()
+    if not R.isOn(state) then return false end
+    local ch = R.restoreProfile(state, self:readingPresetSnapshot())
+    self:saveReadingPresetState(nil)
+    self:applyReadabilityValues(ch)
+    self:showOverLibrary(InfoMessage:new{ text = _("Original reading settings restored."), timeout = 2 })
+    return true
+end
+
+--- Picker dialog for Multi-Profile Reading Presets (Daylight Crisp, Bedtime Warm,
+-- Comic / Manga, Custom, Save current as Custom, Restore original).
+function Library:showReadingPresetsDialog()
+    local R = require("libraryreadability")
+    local state = self:readingPresetState()
+    local active = R.activeProfile(state)
+    local has_custom = type(self.settings and self.settings.custom_reading_preset) == "table"
+        and next(self.settings.custom_reading_preset) ~= nil
+    local dialog
+    local function close() self:closeOverLibrary(dialog) end
+    local rows = {}
+    local function addProfileRow(id)
+        local mark = (active == id) and "✓ " or ""
+        local title = READING_PRESET_LABELS[id] or id
+        local hint = READING_PRESET_HINTS[id]
+        local label = hint and (mark .. title .. " — " .. hint) or (mark .. title)
+        rows[#rows + 1] = {
+            {
+                text = label,
+                callback = function()
+                    close()
+                    self:applyReadingPreset(id)
+                end,
+            },
+        }
+    end
+    for _, id in ipairs(R.PROFILE_ORDER) do
+        if id ~= "custom" or has_custom then
+            addProfileRow(id)
+        end
+    end
+    rows[#rows + 1] = {
+        {
+            text = has_custom and _("Update Custom from current") or _("Save current as Custom"),
+            callback = function()
+                close()
+                self:saveCustomReadingPreset()
+            end,
+        },
+    }
+    if R.isOn(state) then
+        rows[#rows + 1] = {
+            {
+                text = _("Restore original settings"),
+                callback = function()
+                    close()
+                    self:restoreReadingPreset()
+                end,
+            },
+        }
+    end
+    dialog = ButtonDialog:new{
+        title = _("Reading presets"),
+        title_align = "center",
+        buttons = rows,
+    }
+    self:showOverLibrary(dialog)
+    return dialog
+end
+
+function Library:onShowReadingPresets()
+    self:showReadingPresetsDialog()
+    return true
 end
 
 ----------------------------------------------------------------------------

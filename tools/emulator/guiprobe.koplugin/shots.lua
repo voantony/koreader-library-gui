@@ -2251,5 +2251,81 @@ scenarios.transfer = function()
     end)
 end
 
+scenarios.presets = function()
+    whenLibrary(function()
+        q(0.4, function()
+            dismissNotices()
+            local view = V()
+            local book
+            for _, b in ipairs(view.sorted or {}) do
+                if b.path and b.path:match("%.epub$") then book = b; break end
+            end
+            book = book or view.sorted[1]
+            P("presets open", tostring(book and book.path))
+            lib():openBook(book.path, view)
+        end)
+        local tries = 0
+        local function waitReader()
+            tries = tries + 1
+            local ui = RUI()
+            if ui and ui.document and ui.menu then
+                P("presets reader up", "tries", tries)
+                return
+            end
+            if tries > 30 then state.ok = false; P("FAIL reader did not open"); return end
+            again(1, waitReader)
+        end
+        q(1, waitReader)
+        q(1.5, function()
+            local ui = RUI()
+            ui.library.settings.top_tap = "bar"
+            local ok = ui.library:applyReadingPreset("daylight")
+            P("apply daylight", tostring(ok))
+            local stack = UIManager._window_stack or {}
+            for i = #stack, 1, -1 do
+                local w = stack[i].widget
+                if w == ui then break end
+                UIManager:close(w)
+            end
+            ui.menu:onTapShowMenu({ ges = "tap", pos = Geom:new{ x = 600, y = 40, w = 0, h = 0 } })
+        end)
+        q(0.8, function()
+            shot("presets-bar-active")
+            local stack = UIManager._window_stack or {}
+            local panel = stack[#stack] and stack[#stack].widget
+            local ridx
+            for i, a in ipairs(panel and panel.actions or {}) do
+                if a.id == "readability" then ridx = i break end
+            end
+            if not (panel and panel.L and ridx and panel.L.tiles[ridx]) then
+                state.ok = false
+                P("FAIL readability tile not found on panel")
+                return
+            end
+            local tile = panel.L.tiles[ridx]
+            panel:onHold(nil, { pos = Geom:new{ x = tile.icon_cx, y = tile.icon_cy, w = 0, h = 0 } })
+        end)
+        q(1.0, function()
+            local title = findAnywhere("Reading presets")
+            local day = findAnywhere("Daylight Crisp")
+            local bed = findAnywhere("Bedtime Warm")
+            local comic = findAnywhere("Comic / Manga")
+            local restore = findAnywhere("Restore original settings")
+            P("presets dialog", tostring(title), tostring(day), tostring(bed), tostring(comic), tostring(restore))
+            if not (title and day and bed and comic and restore) then
+                state.ok = false
+                P("FAIL reading presets dialog missing expected options")
+                return
+            end
+            P("PASS reading presets")
+            shot("presets-dialog")
+            local ui = RUI()
+            if ui and ui.library and ui.library.restoreReadingPreset then
+                ui.library:restoreReadingPreset()
+            end
+        end)
+    end)
+end
+
 return scenarios
 end
