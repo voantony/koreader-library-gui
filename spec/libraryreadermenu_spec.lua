@@ -479,3 +479,80 @@ describe("Packaging", function()
         end
     end)
 end)
+
+describe("Library view only & Tools -> More tools menu placement", function()
+    it("pure helpers default off and enable menuInTools automatically in library_only_mode", function()
+        local Core = require("librarycore")
+        eq(Core.libraryOnlyMode(nil), false)
+        eq(Core.libraryOnlyMode({}), false)
+        eq(Core.libraryOnlyMode({ library_only_mode = true }), true)
+        eq(Core.menuInTools(nil), false)
+        eq(Core.menuInTools({}), false)
+        eq(Core.menuInTools({ menu_in_tools = true }), true)
+        eq(Core.menuInTools({ library_only_mode = true }), true)
+
+        local list = { "library_open", "library_details", "history", "exit_menu" }
+        Core.removeMenuItem(list, "library_open")
+        Core.removeMenuItem(list, "library_details")
+        same(list, { "history", "exit_menu" })
+    end)
+
+    it("bypasses top-tap Library bar and forces monochrome theme in library_only_mode", function()
+        eq(RM.opensLibraryBar({ top_tap = "bar", library_only_mode = true }, "tap"), false)
+        eq(RM.opensLibraryBar({ top_tap = "bar", library_only_mode = false }, "tap"), true)
+
+        local Theme = require("librarytheme")
+        local mono = Theme.resolve({ theme_mode = "color", theme_palette = "colorsoft", cover_vivid = "vivid",
+            library_only_mode = true }, true, false)
+        eq(mono.color_enabled, false)
+        eq(mono.palette, "mono")
+        eq(mono.cover_vivid, "off")
+    end)
+
+    it("moves menu_items.library to more_tools, clears order.main, keeps library_tab, and disables reader mods", function()
+        local Library = mainLib()
+        local order = {
+            ["KOMenu:menu_buttons"] = { "typeset", "filemanager", "tools", "main" },
+            main = { "library_open", "library_details", "history", "exit_menu" },
+        }
+        local old_order = package.loaded["ui/elements/reader_menu_order"]
+        package.loaded["ui/elements/reader_menu_order"] = order
+
+        local ui = fakeReader({})
+        local self = readerLib(Library, ui, {
+            library_only_mode = true,
+            controls_panel = true,
+            show_book_finished = true,
+            home_page = "reading_log",
+        })
+        local menu_items = {}
+        self:addToMainMenu(menu_items)
+
+        eq(menu_items.library.sorting_hint, "more_tools", "Library submenu lives under Tools -> More tools")
+        eq(menu_items.library_open, nil, "no extra Library row in stock main menu")
+        eq(menu_items.library_details, nil, "no extra Book details row in stock main menu")
+        assert(menu_items.library_tab ~= nil, "Library book icon stays in the stock top bar")
+        same(order.main, { "history", "exit_menu" }, "order.main cleaned so Exit stays on page 1")
+
+        eq(self:controlsEnabled(), false)
+        eq(self:wantsReadingLog(false, {}), false)
+
+        local lifted, footed, hooked = 0, 0, 0
+        self.liftFooterAboveBezel = function() lifted = lifted + 1 end
+        self.applyFooterPageTotal = function() footed = footed + 1 end
+        self.hookFooterGestures = function() hooked = hooked + 1 end
+        self:onReaderReady()
+        eq(lifted, 0); eq(footed, 0); eq(hooked, 0)
+
+        -- Turning library_only_mode off while keeping menu_in_tools on still keeps Exit on page 1
+        self.settings.library_only_mode = false
+        self.settings.menu_in_tools = true
+        local menu_items2 = {}
+        self:addToMainMenu(menu_items2)
+        eq(menu_items2.library.sorting_hint, "more_tools")
+        eq(menu_items2.library_open, nil)
+        assert(menu_items2.library_tab ~= nil)
+
+        package.loaded["ui/elements/reader_menu_order"] = old_order
+    end)
+end)

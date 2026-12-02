@@ -1243,6 +1243,7 @@ function Library:newView()
         filter_expands = Core.filterExpands(self.settings),
         az_layout = Core.azLayout(self.settings),
         az_style = Core.azStyle(self.settings),
+        library_only = Core.libraryOnlyMode(self.settings),
         letter_keeps_shelf = Core.letterKeepsShelf(self.settings),
         tab_row = Core.tabRow(self.settings.tab_row),
         fuzzy_search = Core.fuzzySearch(self.settings),
@@ -1381,7 +1382,7 @@ end
 -- one-shot set when Reading log was asked for from inside a book.
 function Library:wantsReadingLog(focus_search, opts)
     opts = type(opts) == "table" and opts or {}
-    if opts.grid or focus_search then return false end
+    if opts.grid or focus_search or Core.libraryOnlyMode(self.settings) then return false end
     if shared.prefer_log then return true end
     return require("librarystats").homePage(self.settings) == "reading_log"
 end
@@ -1703,6 +1704,7 @@ end
 ----------------------------------------------------------------------------
 
 function Library:controlsEnabled()
+    if Core.libraryOnlyMode(self.settings) then return false end
     return self.settings.controls_panel ~= false and Device:isTouchDevice()
 end
 
@@ -2309,7 +2311,7 @@ function Library:onEndOfBook()
     local book = self:currentBook()
     if not book then return end
     self:setReadingStatus(book, "complete")
-    if self.settings.show_book_finished == false then return end
+    if self.settings.show_book_finished == false or Core.libraryOnlyMode(self.settings) then return end
     return self:showBookFinished(book) and true or nil
 end
 
@@ -2775,9 +2777,17 @@ function Library:showLibraryMenu(view)
     table.insert(buttons, {
         {
             text = _("Theme"),
+            enabled = not Core.libraryOnlyMode(self.settings),
             callback = function()
                 close()
                 self:showThemeDialog(view)
+            end,
+        },
+        {
+            text = (Core.libraryOnlyMode(self.settings) and "\u{2713} " or "") .. _("Library view only"),
+            callback = function()
+                close()
+                self:toggleLibraryOnlyMode(view)
             end,
         },
     })
@@ -3149,6 +3159,65 @@ function Library:addReaderTab(menu_items)
     }
 end
 
+--- Remove our extra entries from KOReader's stock ☰ (main) reader menu so Exit
+-- stays on page 1 when the user moves Library to Tools -> More tools.
+function Library:removeReaderMainItems()
+    local ok, order = pcall(require, "ui/elements/reader_menu_order")
+    if ok and type(order) == "table" and type(order.main) == "table" then
+        Core.removeMenuItem(order.main, READER_ITEM_ID)
+        Core.removeMenuItem(order.main, READER_DETAILS_ID)
+    end
+end
+
+--- Ask KOReader's reader/file-browser menu to rebuild its tabs on next open.
+function Library:refreshKOReaderMenu()
+    if Core.menuInTools(self.settings) then
+        self:removeReaderMainItems()
+    end
+    local function invalidate(menu)
+        if type(menu) == "table" then
+            menu.tab_item_table = nil
+            if type(menu.setUpdateItemTable) == "function" then
+                pcall(menu.setUpdateItemTable, menu)
+            end
+        end
+    end
+    invalidate(self.ui and self.ui.menu)
+    local fm = package.loaded["apps/filemanager/filemanager"]
+    if fm and fm.instance and fm.instance.menu and fm.instance.menu ~= (self.ui and self.ui.menu) then
+        invalidate(fm.instance.menu)
+    end
+    local rui = package.loaded["apps/reader/readerui"]
+    if rui and rui.instance and rui.instance.menu and rui.instance.menu ~= (self.ui and self.ui.menu) then
+        invalidate(rui.instance.menu)
+    end
+end
+
+function Library:toggleMenuInTools()
+    self.settings.menu_in_tools = not Core.menuInTools(self.settings)
+    self:saveSettings()
+    self:refreshKOReaderMenu()
+    return self.settings.menu_in_tools == true
+end
+
+function Library:toggleLibraryOnlyMode(view)
+    local on = not Core.libraryOnlyMode(self.settings)
+    self.settings.library_only_mode = on
+    self:saveSettings()
+    self:refreshKOReaderMenu()
+    local ok_c, Covers = pcall(require, "librarycovers")
+    if ok_c and type(Covers) == "table" then
+        if Covers.stop then pcall(Covers.stop) end
+        if Covers.clearAccentCache then pcall(Covers.clearAccentCache) end
+        if Covers.getStore then pcall(Covers.getStore) end
+    end
+    local target = view or shared.view
+    if target and target.setLibraryOnly then
+        target:setLibraryOnly(on)
+    end
+    return on
+end
+
 --- ☰ → Library → Remember layout for each shelf, and a way to forget them all.
 function Library:rememberViewsMenu()
     return {
@@ -3304,6 +3373,7 @@ end
 --- Suspend is when the sleep screen must be fresh: re-render stats_card
 -- or refresh the cover_progress bottom pill right before KOReader sleeps.
 function Library:onSuspend()
+    if Core.libraryOnlyMode(self.settings) then return end
     local mode = self:sleepMode()
     if mode == "stats_card" then
         pcall(function() self:renderSleepStatsCard() end)
@@ -4274,9 +4344,10 @@ function Library:onStartupMenu()
 end
 
 function Library:addToMainMenu(menu_items)
+    local in_tools = Core.menuInTools(self.settings)
     menu_items.library = {
         text = _("Library"),
-        sorting_hint = "main",
+        sorting_hint = in_tools and "more_tools" or "main",
         sub_item_table = {
             {
                 text = _("Open Library"),
@@ -4659,12 +4730,29 @@ function Library:addToMainMenu(menu_items)
                     self:saveSettings()
                 end,
             },
+            {
+                text = _("Put Library menu in Tools → More tools"),
+                help_text = _("Move the Library submenu and reader shortcuts out of KOReader's stock ☰ menu into Tools → More tools, keeping Exit on the first page of ☰. The Library book icon in the top bar stays."),
+                enabled_func = function() return not Core.libraryOnlyMode(self.settings) end,
+                checked_func = function() return Core.menuInTools(self.settings) end,
+                callback = function() self:toggleMenuInTools() end,
+            },
+            {
+                text = _("Library view only"),
+                help_text = _("Keep only the clean metadata Library view and the Library book icon in the top menu bar. Moves all plugin menu items out of stock ☰ into Tools → More tools (keeping Exit on page 1) and turns off Colorsoft skinning, top-tap reader bar, status-bar changes, Controls panel, Book Finished modal, Reading Log shortcuts, and Sleep Screen Studio without erasing your saved choices."),
+                checked_func = function() return Core.libraryOnlyMode(self.settings) end,
+                callback = function() self:toggleLibraryOnlyMode() end,
+            },
             self:updatesMenu(),
         },
     }
     if self.ui.document then
-        self:addReaderItem(menu_items)
-        self:addBookDetailsItem(menu_items)
+        if in_tools then
+            self:removeReaderMainItems()
+        else
+            self:addReaderItem(menu_items)
+            self:addBookDetailsItem(menu_items)
+        end
         self:addReaderTab(menu_items)
         -- inside a book: Next / Previous in series right under Open Library
         local next_item, prev_item = self:seriesMenuItems()
@@ -5249,6 +5337,7 @@ function Library:liftFooterAboveBezel()
 end
 
 function Library:onReaderReady()
+    if Core.libraryOnlyMode(self.settings) then return end
     self:liftFooterAboveBezel()
     self:applyFooterPageTotal()
     self:hookFooterGestures()

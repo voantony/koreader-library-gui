@@ -122,7 +122,7 @@ end
 local function settingsTable(settings)
     if type(settings) ~= "table" then return {} end
     if settings.theme_mode == nil and settings.theme_palette == nil and settings.cover_vivid == nil
-            and type(settings.library_plugin) == "table" then
+            and settings.library_only_mode == nil and type(settings.library_plugin) == "table" then
         return settings.library_plugin
     end
     return settings
@@ -133,21 +133,22 @@ end
 -- is_color: the screen can show colour (Screen:isColorScreen()).
 -- night_mode: KOReader night mode is on.
 -- Colour is enabled only when the screen is colour, night mode is off,
--- theme_mode is not "mono" and the palette is not "mono". Otherwise the
--- mono palette is returned with color_enabled == false.
+-- library_only_mode is off, theme_mode is not "mono" and the palette is not
+-- "mono". Otherwise the mono palette is returned with color_enabled == false.
 -- cover_vivid "auto" resolves to "subtle" on a colour screen (not in night
 -- mode) and "off" on a B&W screen.
 function Theme.resolve(settings, is_color, night_mode)
     local s = settingsTable(settings)
-    local mode = Theme.MODES[s.theme_mode] and s.theme_mode or "auto"
-    local name = Theme.PALETTES[s.theme_palette] and s.theme_palette or Theme.DEFAULT_PALETTE
+    local minimal = s.library_only_mode == true
+    local mode = minimal and "mono" or (Theme.MODES[s.theme_mode] and s.theme_mode or "auto")
+    local name = minimal and "mono" or (Theme.PALETTES[s.theme_palette] and s.theme_palette or Theme.DEFAULT_PALETTE)
     local color_screen = is_color and true or false
     local night = night_mode and true or false
-    local color_enabled = color_screen and not night and mode ~= "mono" and name ~= "mono"
+    local color_enabled = color_screen and not night and not minimal and mode ~= "mono" and name ~= "mono"
     if not color_enabled then name = "mono" end
     local p = Theme.PALETTES[name]
 
-    local vivid = s.cover_vivid
+    local vivid = minimal and "off" or s.cover_vivid
     if not Theme.VIVID_PROFILES[vivid] and vivid ~= "auto" then vivid = "auto" end
     if vivid == "auto" then
         vivid = (color_screen and not night) and "subtle" or "off"

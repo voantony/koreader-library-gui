@@ -79,6 +79,7 @@ end
 -- "KOReader menu" leaves the tap to KOReader's own handler. With "swipe",
 -- a tap opens nothing in KOReader, so it opens nothing here either.
 function M.opensLibraryBar(settings, activation)
+    if type(settings) == "table" and settings.library_only_mode == true then return false end
     return M.shouldIntercept(M.topTapMode(settings) == M.TOP_TAP_BAR, activation)
 end
 
