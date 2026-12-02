@@ -256,7 +256,23 @@ function Library:applyThemeSetting(key, value, view)
     self.settings[key] = value
     self:saveSettings()
     local target = view or shared.view
-    if target and target.refreshBody then target:refreshBody(true) end
+    if key == "cover_vivid" or key == "theme_mode" then
+        local okc, Covers = pcall(require, "librarycovers")
+        if okc and type(Covers) == "table" then
+            if Covers.cancel then pcall(Covers.cancel) end
+            if Covers.getStore then pcall(Covers.getStore) end
+        end
+        if target and target.cover_cache and target.cover_cache.clear then
+            target.cover_cache:clear()
+        end
+        if shared.reading_log and shared.reading_log.cover_cache and shared.reading_log.cover_cache.clear then
+            shared.reading_log.cover_cache:clear()
+        end
+    end
+    if target and target.refreshBody then target:refreshBody(true, "tab") end
+    if shared.reading_log and shared.reading_log.rebuild then
+        pcall(shared.reading_log.rebuild, shared.reading_log)
+    end
 end
 
 --- ☰ → Library → Theme, as a main-menu submenu (radio items).

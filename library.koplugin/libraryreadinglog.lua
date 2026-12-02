@@ -303,7 +303,7 @@ function MonthGrid:paintTo(bb, x, y)
         if type(info) == "table" and not info.blank then
             if info.read then
                 local t = theme()
-                bb:paintRect(dx, dy, cell, cell, Theme.colorOr(t, t.accent, grey()))
+                Theme.paintRect(bb, dx, dy, cell, cell, Theme.colorOr(t, t.accent, grey()))
             else
                 bb:paintRect(dx, dy, cell, 1, grey())
                 bb:paintRect(dx, dy + cell - 1, cell, 1, grey())
@@ -336,7 +336,7 @@ function Bar:paintTo(bb, x, y)
     if bb == nil or type(bb.paintRect) ~= "function" then return end
     local w, h = self.dimen.w, self.dimen.h
     if w < 1 or h < 1 then return end
-    bb:paintRect(x, y, w, h, self.track_color or grey())
+    Theme.paintRect(bb, x, y, w, h, self.track_color or grey())
     local frac = tonumber(self.fraction) or 0
     if frac < 0 then frac = 0 end
     if frac > 1 then frac = 1 end
@@ -344,7 +344,7 @@ function Bar:paintTo(bb, x, y)
     local fill = math.floor(w * frac)
     if fill < 2 then fill = 2 end
     if fill > w then fill = w end
-    bb:paintRect(x, y, fill, h, self.fill_color or ink())
+    Theme.paintRect(bb, x, y, fill, h, self.fill_color or ink())
 end
 
 local Hit = InputContainer:extend{}
@@ -1285,13 +1285,13 @@ function Segmented:paintTo(bb, x, y)
     local t = theme()
     local sel = Theme.colorOr(t, t.accent, ink())
     if selected == 1 and bb.paintRoundedRect then
-        bb:paintRoundedRect(x, y, sw, h, sel, radius)
-        bb:paintRect(x + math.floor(sw * 0.5), y, sw - math.floor(sw * 0.5), h, sel)
+        Theme.paintRoundedRect(bb, x, y, sw, h, sel, radius)
+        Theme.paintRect(bb, x + math.floor(sw * 0.5), y, sw - math.floor(sw * 0.5), h, sel)
     elseif selected == nseg and bb.paintRoundedRect then
-        bb:paintRoundedRect(sx, y, sw, h, sel, radius)
-        bb:paintRect(sx, y, math.ceil(sw * 0.5), h, sel)
+        Theme.paintRoundedRect(bb, sx, y, sw, h, sel, radius)
+        Theme.paintRect(bb, sx, y, math.ceil(sw * 0.5), h, sel)
     else
-        bb:paintRect(sx, y, sw, h, sel)
+        Theme.paintRect(bb, sx, y, sw, h, sel)
     end
     local border = 2
     -- A divider runs the full inner height between two unselected

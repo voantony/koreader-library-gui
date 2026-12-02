@@ -328,6 +328,45 @@ function Theme.colorOr(tokens, hex, fallback)
     return fallback
 end
 
+local function isColor8(BB, color)
+    if BB and type(BB.isColor8) == "function" then
+        local ok, v = pcall(BB.isColor8, color)
+        if ok then return v and true or false end
+    end
+    return true
+end
+
+--- Paint a filled rectangle preserving RGB colour on KOReader Blitbuffers.
+-- KOReader's bb:paintRect quantizes to 8-bit grayscale; paintRectRGB32 keeps RGB.
+function Theme.paintRect(bb, x, y, w, h, color)
+    local BB = bbModule()
+    if bb.paintRectRGB32 and not isColor8(BB, color) then
+        bb:paintRectRGB32(x, y, w, h, color)
+    else
+        bb:paintRect(x, y, w, h, color)
+    end
+end
+
+--- Paint a filled rounded rectangle preserving RGB colour on KOReader Blitbuffers.
+function Theme.paintRoundedRect(bb, x, y, w, h, color, r)
+    local BB = bbModule()
+    if bb.paintRoundedRectRGB32 and not isColor8(BB, color) then
+        bb:paintRoundedRectRGB32(x, y, w, h, color, r)
+    else
+        bb:paintRoundedRect(x, y, w, h, color, r)
+    end
+end
+
+--- Paint a border preserving RGB colour on KOReader Blitbuffers.
+function Theme.paintBorder(bb, x, y, w, h, bw, color, r, anti_alias)
+    local BB = bbModule()
+    if bb.paintBorderRGB32 and not isColor8(BB, color) then
+        bb:paintBorderRGB32(x, y, w, h, bw, color, r, anti_alias)
+    else
+        bb:paintBorder(x, y, w, h, bw, color, r, anti_alias)
+    end
+end
+
 --- Read one pixel of a blitbuffer as r, g, b (0..255), or nil.
 -- Handles the shapes KOReader and the test fakes return: three values, a
 -- table/userdata with r/g/b, or a packed number.
@@ -367,22 +406,72 @@ end
 -- Returns true when any work was done. A monochrome buffer, an "off"
 -- profile, or running outside KOReader is a no-op (false).
 function Theme.boostBlitBuffer(bb, profile)
-    if not bb or not Theme.BOOST[profile] then return false end
+    local curve = Theme.BOOST[profile]
+    if not bb or not curve then return false end
     local ok_color, is_color = pcall(function() return bb:isColor() end)
     if not ok_color or not is_color then return false end
     local ok_w, w = pcall(function() return bb:getWidth() end)
     local ok_h, h = pcall(function() return bb:getHeight() end)
     if not ok_w or not ok_h or not tonumber(w) or not tonumber(h) then return false end
+    w, h = math.floor(w), math.floor(h)
+    if w < 1 or h < 1 then return false end
     if type(bb.setPixel) ~= "function" and type(bb.setPixelClamped) ~= "function" then return false end
+
+    -- Fast zero-pcall path for real KOReader FFI blitbuffers (100x faster on Kindle ARM).
+    local BB = bbModule()
+    if BB and BB.ColorRGB32 and type(bb.getPixel) == "function" and type(bb.setPixel) == "function" then
+        local ok_probe, sample = pcall(bb.getPixel, bb, 0, 0)
+        if ok_probe and not rawequal(sample, nil) and type(sample) == "cdata" then
+            local ok_rgb = pcall(function() return sample:getColorRGB32() end)
+            if ok_rgb then
+                local sat, con, gam = curve.saturation, curve.contrast, curve.gamma
+                local spread = Theme.NEUTRAL_SPREAD
+                local ColorRGB32 = BB.ColorRGB32
+                local done = false
+                for y = 0, h - 1 do
+                    for x = 0, w - 1 do
+                        local c = bb:getPixel(x, y):getColorRGB32()
+                        local r, g, b = c.r, c.g, c.b
+                        local hi = r > g and (r > b and r or b) or (g > b and g or b)
+                        local lo = r < g and (r < b and r or b) or (g < b and g or b)
+                        if hi - lo >= spread then
+                            local luma = 0.299 * r + 0.587 * g + 0.114 * b
+                            local nr = (luma + (r - luma) * sat) / 255
+                            nr = (nr - 0.5) * con + 0.5
+                            if nr < 0 then nr = 0 elseif nr > 1 then nr = 1 end
+                            nr = math.floor(255 * (nr ^ gam) + 0.5)
+
+                            local ng = (luma + (g - luma) * sat) / 255
+                            ng = (ng - 0.5) * con + 0.5
+                            if ng < 0 then ng = 0 elseif ng > 1 then ng = 1 end
+                            ng = math.floor(255 * (ng ^ gam) + 0.5)
+
+                            local nb = (luma + (b - luma) * sat) / 255
+                            nb = (nb - 0.5) * con + 0.5
+                            if nb < 0 then nb = 0 elseif nb > 1 then nb = 1 end
+                            nb = math.floor(255 * (nb ^ gam) + 0.5)
+
+                            if nr ~= r or ng ~= g or nb ~= b then
+                                bb:setPixel(x, y, ColorRGB32(nr, ng, nb, c.a))
+                                done = true
+                            end
+                        end
+                    end
+                end
+                return done
+            end
+        end
+    end
+
+    -- Generic fallback (used by pure-Lua spec fakes).
     local setter = type(bb.setPixel) == "function" and "setPixel" or "setPixelClamped"
     local done = false
-    for y = 0, math.floor(h) - 1 do
-        for x = 0, math.floor(w) - 1 do
+    for y = 0, h - 1 do
+        for x = 0, w - 1 do
             local r, g, b = Theme.pixelRGB(bb, x, y)
             if r then
                 local nr, ng, nb = Theme.boostRGB(r, g, b, profile)
                 if nr ~= r or ng ~= g or nb ~= b then
-                    -- Fakes (specs) take r, g, b; KOReader takes a colour.
                     local col = Theme.color(Theme.rgbToHex(nr, ng, nb))
                     if not rawequal(col, nil) then
                         pcall(bb[setter], bb, x, y, col)

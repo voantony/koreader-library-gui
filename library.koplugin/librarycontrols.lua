@@ -228,9 +228,9 @@ function Controls:paintSlider(bb, s, row)
     -- sliders take the accent. Monochrome keeps the original grays.
     local fill_hex = s.id == "warmth" and tokens.warmth or tokens.accent
     local fill = Theme.colorOr(tokens, fill_hex, C.COLOR_GRAY_2)
-    bb:paintRoundedRect(t.x, t.y, t.w, t.h, track, rr)
+    Theme.paintRoundedRect(bb, t.x, t.y, t.w, t.h, track, rr)
     local fw = math.floor(t.w * Core.sliderFraction(v, s.min, s.max))
-    if fw > 0 then bb:paintRoundedRect(t.x, t.y, math.max(fw, t.h), t.h, fill, rr) end
+    if fw > 0 then Theme.paintRoundedRect(bb, t.x, t.y, math.max(fw, t.h), t.h, fill, rr) end
     local steps = s.max - s.min
     if steps > 1 and steps <= 40 then
         for i = 1, steps - 1 do

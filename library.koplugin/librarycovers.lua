@@ -503,9 +503,13 @@ local function task()
             return (BookInfo:getCoverImage(nil, path))
         end,
         save = function(bb, tmp)
+            local w, h = M.fitDown(bb:getWidth(), bb:getHeight(), box_w, box_h)
+            if w ~= bb:getWidth() or h ~= bb:getHeight() then
+                bb = RenderImage:scaleBlitBuffer(bb, w, h, true)
+            end
             -- Kaleido vivid boost, colour buffers only: gently lift the
-            -- saturation/contrast of the thumbnail before it is scaled
-            -- and written. B&W buffers and the "off" profile are untouched.
+            -- saturation/contrast on the scaled thumbnail (far fewer pixels
+            -- than the source cover). B&W buffers and "off" are untouched.
             local profile = M.activeProfile()
             if profile ~= "off" then
                 local ok_c, is_color = pcall(function() return bb:isColor() end)
@@ -515,10 +519,6 @@ local function task()
                         pcall(Theme.boostBlitBuffer, bb, profile)
                     end
                 end
-            end
-            local w, h = M.fitDown(bb:getWidth(), bb:getHeight(), box_w, box_h)
-            if w ~= bb:getWidth() or h ~= bb:getHeight() then
-                bb = RenderImage:scaleBlitBuffer(bb, w, h, true)
             end
             local ok = bb:writeToFile(tmp, "jpg", M.QUALITY)
             bb:free()

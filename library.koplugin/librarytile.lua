@@ -243,9 +243,9 @@ function Shadow:paintTo(bb, x, y)
         -- surface and the sheet's edge the accent; monochrome keeps the
         -- original grays.
         local t = theme()
-        bb:paintRect(x + 2 * o, y + 2 * o, s.w, s.h,
+        Theme.paintRect(bb, x + 2 * o, y + 2 * o, s.w, s.h,
             Theme.colorOr(t, t.soft_surface, Blitbuffer.COLOR_GRAY_9))
-        bb:paintBorder(x + 2 * o, y + 2 * o, s.w, s.h, math.max(1, Size.border.thin),
+        Theme.paintBorder(bb, x + 2 * o, y + 2 * o, s.w, s.h, math.max(1, Size.border.thin),
             Theme.colorOr(t, t.accent, Blitbuffer.COLOR_GRAY_7))
         bb:paintRect(x + o, y + o, s.w, s.h, Blitbuffer.COLOR_WHITE)
         bb:paintBorder(x + o, y + o, s.w, s.h, math.max(1, Size.border.thin), Blitbuffer.COLOR_GRAY_7)
@@ -279,12 +279,12 @@ function Bar:getSize() return Geom:new{ w = self.width, h = self.height } end
 function Bar:paintTo(bb, x, y)
     self.dimen.x, self.dimen.y = x, y
     local r = math.floor(self.height / 2)
-    bb:paintRoundedRect(x, y, self.width, self.height, self.track, r)
+    Theme.paintRoundedRect(bb, x, y, self.width, self.height, self.track, r)
     local fw = Core.barFill(self.width, self.fraction, self.height)
     if fw >= self.height then
-        bb:paintRoundedRect(x, y, fw, self.height, self.fill, r)
+        Theme.paintRoundedRect(bb, x, y, fw, self.height, self.fill, r)
     elseif fw > 0 then
-        bb:paintRect(x, y, fw, self.height, self.fill)
+        Theme.paintRect(bb, x, y, fw, self.height, self.fill)
     end
 end
 
@@ -1058,6 +1058,10 @@ local Tab = InputContainer:extend{
 }
 M.Tab = Tab
 
+local ColorLine = Widget:extend{ width = 0, height = 1, color = Blitbuffer.COLOR_BLACK }
+function ColorLine:getSize() return Geom:new{ w = self.width, h = self.height } end
+function ColorLine:paintTo(bb, x, y) Theme.paintRect(bb, x, y, self.width, self.height, self.color) end
+
 function Tab:init()
     local f = getFaces()
     local t = theme()
@@ -1073,7 +1077,7 @@ function Tab:init()
     self[1] = VerticalGroup:new{
         align = "center",
         CenterContainer:new{ dimen = Geom:new{ w = self.width, h = h - mark_h }, text },
-        self.selected and LineWidget:new{ background = accent, dimen = Geom:new{ w = mark_w, h = mark_h } }
+        self.selected and ColorLine:new{ width = mark_w, height = mark_h, color = accent }
             or VerticalSpan:new{ width = mark_h },
     }
     self.dimen = Geom:new{ x = 0, y = 0, w = self.width, h = h }
