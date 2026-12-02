@@ -277,7 +277,8 @@ function Index:refreshState(book)
     local data = sidecar and self:readSidecar(sidecar)
     if not data then
         book.status, book.percent, book.pages = "new", nil, nil
-        book.opened, book.doc_status, book.time_left, book.rating = false, nil, nil, nil
+        book.opened, book.doc_status, book.time_left = false, nil, nil
+        book.rating = nil
         Core.applyMarks(book, nil)
         return nil
     end
@@ -290,12 +291,7 @@ function Index:refreshState(book)
     book.status = norm or "reading"
     book.percent = tonumber(data.percent_finished)
     book.pages = tonumber(data.doc_pages)
-    local rating = tonumber(summary.rating)
-    if rating and rating >= 1 and rating <= 5 then
-        book.rating = math.floor(rating + 0.5)
-    else
-        book.rating = nil
-    end
+    book.rating = Core.clampRating(summary.rating)
     if norm == "complete" then
         book.finished_at = tonumber(summary.modified) or false
     else

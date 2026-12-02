@@ -2895,6 +2895,89 @@ function Core.detailsStatusAction(book)
     return "mark_finished"
 end
 
+--- A stored 1-5 star rating, or nil. Anything else in a sidecar (0,
+-- text, 7, 2.5) is not a rating the card can show.
+function Core.clampRating(v)
+    local n = tonumber(v)
+    if not n or n ~= math.floor(n) or n < 1 or n > 5 then return nil end
+    return n
+end
+
+--- Star row tap math: tapping star N sets the rating to N; tapping the
+-- star that is already lit clears it back to 0 (no rating).
+function Core.toggleRating(current, tapped)
+    local t = Core.clampRating(tapped)
+    if not t then return Core.clampRating(current) or 0 end
+    if t == Core.clampRating(current) then return 0 end
+    return t
+end
+
+--- A copy of `summary` with the rating applied (0 or nil removes it).
+-- Every other key -- status, note, anything KOReader keeps there -- is
+-- preserved exactly, so saving a rating never loses the reading status.
+function Core.applyRating(summary, rating)
+    local out = {}
+    if type(summary) == "table" then
+        for k, v in pairs(summary) do out[k] = v end
+    end
+    out.rating = Core.clampRating(rating)
+    return out
+end
+
+--- File size without a trailing ".0": 430080 -> "420 KB", 1536 -> "1.5 KB".
+function Core.humanSize(bytes)
+    bytes = tonumber(bytes)
+    if not bytes or bytes < 0 then return nil end
+    if bytes < 1024 then return string.format("%d B", math.floor(bytes)) end
+    local units = { "KB", "MB", "GB" }
+    local value = bytes
+    for _, unit in ipairs(units) do
+        value = value / 1024
+        if value < 1024 or unit == "GB" then
+            local text = string.format("%.1f", value):gsub("%.0$", "")
+            return text .. " " .. unit
+        end
+    end
+end
+
+--- The compact facts the details hero shows as pills, in order: format,
+-- pages, file size. Missing pieces are skipped, never guessed.
+function Core.compactFacts(book)
+    local facts = {}
+    if type(book) ~= "table" then return facts end
+    local ext = type(book.ext) == "string" and book.ext or ""
+    if ext == "" then
+        local name = book.name or book.path or ""
+        ext = Core.extension(type(name) == "string" and name or "")
+    end
+    if ext ~= "" then facts[#facts + 1] = ext:upper() end
+    local pages = tonumber(book.pages)
+    if pages and pages >= 1 then
+        pages = math.floor(pages + 0.5)
+        facts[#facts + 1] = pages == 1 and "1 page" or (pages .. " pages")
+    end
+    local size = Core.humanSize(book.size)
+    if size then facts[#facts + 1] = size end
+    return facts
+end
+
+--- The pills on one line: "EPUB \u{00B7} 312 pages \u{00B7} 420 KB".
+function Core.compactFactsLine(book)
+    local facts = Core.compactFacts(book)
+    if #facts == 0 then return nil end
+    return table.concat(facts, " \u{00B7} ")
+end
+
+--- "Last read Yesterday" / "Last read today" / "Last read 3 Mar", or nil
+-- when the book was never opened.
+function Core.lastReadLabel(ts, now)
+    local short = Core.shortDate(ts, now)
+    if not short then return nil end
+    if short == "Yesterday" then return "Last read Yesterday" end
+    if short == "Just now" or short:find(" ago$") then return "Last read today" end
+    return "Last read " .. short
+end
+
 --- The primary button only dismisses the card when this book is already
 -- open in the reader. Otherwise it opens the book.
 function Core.detailsPrimaryDismisses(already_open)
@@ -3231,45 +3314,6 @@ function Core.detailLines(book, now)
         end
     end
     return lines
-end
-
---- Toggle a 1..5 star rating: tapping the current star clears to 0.
-function Core.toggleRating(current, tapped)
-    local cur = math.floor(tonumber(current) or 0)
-    if cur < 0 then cur = 0 elseif cur > 5 then cur = 5 end
-    local tap = tonumber(tapped)
-    if not tap then return cur end
-    tap = math.floor(tap)
-    if tap < 1 or tap > 5 then return cur end
-    if tap == cur then return 0 end
-    return tap
-end
-
---- Compact metadata pills for the editorial Book Details hero:
--- format (EPUB/PDF...), page count, file size, and last read (omitting raw
--- filesystem paths from the hero area).
-function Core.detailsMetaPills(book, now)
-    local pills = {}
-    if type(book) ~= "table" then return pills end
-    local ext = type(book.ext) == "string" and book.ext or (type(book.path) == "string" and book.path:match("%.([^./]+)$"))
-    if type(ext) == "string" and ext ~= "" then
-        pills[#pills + 1] = ext:upper()
-    end
-    local pages = tonumber(book.pages)
-    if pages and pages >= 1 then
-        local n = math.floor(pages + 0.5)
-        pills[#pills + 1] = n == 1 and "1 page" or (tostring(n) .. " pages")
-    end
-    if tonumber(book.size) and tonumber(book.size) > 0 then
-        pills[#pills + 1] = Core.formatSize(tonumber(book.size))
-    end
-    local last = Core.shortDate(book.last_opened, now)
-    if last then
-        pills[#pills + 1] = "Last read " .. last
-    elseif book.status == "new" or not book.opened then
-        pills[#pills + 1] = "Unread"
-    end
-    return pills
 end
 
 local HTML_ENTITIES = {

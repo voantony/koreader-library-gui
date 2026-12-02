@@ -2317,13 +2317,6 @@ function Library:showBookDetails(book, view, opts)
         local ok, t = pcall(shared.index.knownTimeLeft, shared.index, book.path, book)
         if ok and t then time_left = t end
     end
-    local rating = tonumber(book.rating)
-    if not rating and self.bookSummary then
-        local ok_s, summary = pcall(self.bookSummary, self, book)
-        if ok_s and type(summary) == "table" and tonumber(summary.rating) then
-            rating = tonumber(summary.rating)
-        end
-    end
     local info = {
         title = book.title or book.name or "",
         authors = Core.authorNames(book),
@@ -2334,8 +2327,9 @@ function Library:showBookDetails(book, view, opts)
         time_left = time_left,
         description = self:loadDescription(book),
         facts = Core.bookFacts(book),
-        meta_pills = Core.detailsMetaPills(book),
-        rating = rating or 0,
+        compact_facts = Core.compactFacts(book),
+        compact_line = Core.compactFactsLine(book),
+        last_read_label = Core.lastReadLabel(book.last_opened),
         copies = Core.copyChoices(book),
     }
     -- A name whose shelf would hold only this book is plain text, not a link.
@@ -2378,9 +2372,6 @@ function Library:showBookDetails(book, view, opts)
             if card.setStatusLabel then card:setStatusLabel() end
             if card.setProgress then card:setProgress() end
         end,
-        on_rating = function(r)
-            self:setBookRating(book, r, view)
-        end,
         on_close = function()
             self:closeOverLibrary(card, view)
         end,
@@ -2392,6 +2383,10 @@ function Library:showBookDetails(book, view, opts)
         on_want = function()
             local now = self:toggleWantToRead(book, view)
             if now ~= nil and card.setWantLabel then card:setWantLabel(now) end
+        end,
+        on_rating = function(rating)
+            self:setBookRating(book, rating, view)
+            if card.setRating then card:setRating(book.rating) end
         end,
         on_shelf = function(kind, name)
             self:closeOverLibrary(card, view)

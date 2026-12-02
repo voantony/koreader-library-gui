@@ -2131,6 +2131,9 @@ scenarios.theme = function()
         q(0.8, function() shot("theme-mono") end)
     end)
 end
+-- v0.9.0 editorial details card: a rated book (4 stars) in progress, with
+-- the adaptive cover accent claimed on a colour screen, compact pills
+-- and a synopsis under the divider.
 scenarios.details = function()
     whenLibrary(function()
         q(0.4, function()
@@ -2139,51 +2142,53 @@ scenarios.details = function()
             local plugin = lib()
             plugin.settings.theme_mode = "color"
             plugin.settings.theme_palette = "colorsoft"
+            plugin.settings.cover_vivid = "subtle"
             plugin:saveSettings()
-            local view = V()
-            local books = (view and view.all_books) or {}
-            local book
-            for _, b in ipairs(books) do
-                if b.status == "reading" and b.percent and b.percent > 0.1 then
-                    book = b
-                    break
-                end
-            end
-            book = book or books[1]
+            local view = home{ widgets = "default", continue = false,
+                sort = "title", view = "grid", tab = "books", filter = "all" }
+            local book = findBook(view, "Wuthering") or findBook(view, "Pride") or findBook(view, "Emma")
+            P("details book", book and (book.title or book.name))
             if not book then
                 state.ok = false
-                P("FAIL details: no books")
+                P("FAIL no book for the details scenario")
                 return
             end
+            book.status = "reading"
+            book.percent = 0.37
+            book.pages = book.pages or 312
             book.rating = 4
-            -- Ensure its thumbnail is extracted so adaptive cover accent renders.
-            local ok_c, Covers = pcall(require, "librarycovers")
-            if ok_c and Covers and Covers.getStore then
-                local st = Covers.getStore()
-                local BookInfo = require("apps/filemanager/filemanagerbookinfo")
-                local bb = BookInfo:getCoverImage(nil, book.path)
-                if bb then
-                    st:scan()
-                    local key = st:key(book)
-                    bb:writeToFile(st:path(key .. ".jpg"), "jpg", 85)
-                    bb:free()
-                    st:refresh(book)
+            book.last_opened = os.time() - 86400
+            local index = plugin:ensureIndex()
+            local orig = index and index.descriptionCandidates
+            if index and orig then
+                local blurb = "Wuthering Heights is a wild, passionate story of the intense and almost demonic love between Catherine Earnshaw and Heathcliff, a foundling adopted by Catherine's father. After Mr Earnshaw's death, Heathcliff is bullied and humiliated by Catherine's brother Hindley, and when he learns Catherine is engaged to Edgar Linton he flees -- returning years later wealthy, and set on revenge."
+                index.descriptionCandidates = function(self, path)
+                    if path == book.path then return { blurb } end
+                    return orig(self, path)
                 end
             end
             plugin:showBookDetails(book, view)
-        end)
-        q(1.2, function()
-            local stack = UIManager._window_stack or {}
-            local top = stack[#stack] and stack[#stack].widget
-            local name = top and top.name or "?"
-            P("details top", tostring(name), "stack", stackLine())
-            if name ~= "LibraryBookDetails" then
-                state.ok = false
-                P("FAIL details card is not showing")
-                return
-            end
-            P("PASS editorial details card")
-            shot("details-card")
+            q(0.9, function()
+                local w = UIManager._window_stack[#UIManager._window_stack].widget
+                P("details", w and w.name)
+                if not (w and w.name == "LibraryBookDetails") then
+                    state.ok = false
+                    P("FAIL details card")
+                end
+                if findAnywhere("No description") then
+                    state.ok = false
+                    P("FAIL details card has no synopsis")
+                end
+                local star = findAnywhere("\u{2605}")
+                P("details star", tostring(star))
+                if not star then
+                    state.ok = false
+                    P("FAIL details card has no rating stars")
+                end
+                shot("details-editorial")
+                closeAboveView()
+                if index and orig then index.descriptionCandidates = orig end
+            end)
         end)
     end)
 end
