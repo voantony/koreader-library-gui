@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install LuaJIT
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y luajit
+
+      - name: Syntax check Lua files
+        run: |
+          status=0
+          while IFS= read -r f; do
+            LUA_FILE="$f" luajit -e 'assert(loadfile(os.getenv("LUA_FILE")))' || status=1
+          done < <(find library.koplugin spec -name '*.lua' -type f)
+          exit $status
+
+      - name: Run unit tests
+        run: luajit spec/run.lua
