@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 1.0.3 (2026-12-02)
+
+- **In-plugin updater now checks GitHub Releases (`libraryupdate.lua`).** Switched **☰ → Updates** from the old GitLab endpoint (which stopped at v0.8.1) to `voantony/koreader-library-gui` on GitHub Releases, reading `library.koplugin-v<version>.zip` and its SHA256 directly from the published release notes so future updates install directly on-device.
+- **Gestures menu shortcut fix (`librarygestures.lua`).** Restored `Gestures.menuPath` so opening KOReader's gesture manager from the Library's Gestures menu works reliably, and registered `spec/librarygestures_spec.lua` in the test suite (`1076 passed, 0 failed`).
+
 ## 1.0.2 (2026-12-02)
 
 - **Library view only mode.** One master toggle (in the Library's ☰ menu and under ☰ → Library / Tools → More tools → Library) for users who want only the clean, metadata-based Library view without any broader KOReader UI skinning or reader overrides. Turning it on keeps the **Library book icon** in KOReader's stock top menu bar, moves all plugin menu items out of stock **☰** into **Tools → More tools → Library** (so **Exit** stays on page 1), switches the Library view to stock monochrome grayscale without Cover Vivid Boost, hides the header `Log` button and Reading Log home redirect, and leaves KOReader's stock top tap, reader status bar, Controls panel, Book Finished modal, and sleep screen completely untouched — all non-destructively so toggling it off restores your saved choices.
