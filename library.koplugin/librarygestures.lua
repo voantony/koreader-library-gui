@@ -68,6 +68,22 @@ function Gestures.actionTitle(id)
     return action and action.title or nil
 end
 
+--- Dotted 1-based path ("2.2.1") of the menu item whose id is `target_id`,
+-- searching a KOReader menu tab table and its sub_item_table children in
+-- order. Nil when the item is not there. TouchMenu's openMenu() takes this
+-- path, and main.lua uses it to open the file browser's gesture manager.
+function Gestures.menuPath(items, target_id)
+    if type(items) ~= "table" or type(target_id) ~= "string" then return nil end
+    for i, item in ipairs(items) do
+        if type(item) == "table" then
+            if item.id == target_id then return tostring(i) end
+            local sub = Gestures.menuPath(item.sub_item_table, target_id)
+            if sub then return i .. "." .. sub end
+        end
+    end
+    return nil
+end
+
 --- "filebrowser", "nothing", or an action id. Anything else is filebrowser.
 function Gestures.choice(settings, slot)
     if not Gestures.knownSlot(slot) then return Gestures.FILEBROWSER end

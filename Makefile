@@ -4,7 +4,7 @@ PLUGIN := library.koplugin
 VERSION ?= 1.0.2
 # Optional. A KOReader tag (v2025.04) or dev revision (v2025.04-42).
 # `make zip` writes it as `Requires KOReader:` in dist/release-notes.txt,
-# next to the zip's SHA256 line. Paste both into the GitLab release notes.
+# next to the zip's SHA256 line. Paste both into the GitHub release notes.
 # The in-plugin updater reads that line before downloading and will not
 # install when the installed KOReader is older. It never updates KOReader.
 # Leave this empty to keep today's behaviour (no minimum).
@@ -31,7 +31,7 @@ zip: stage
 	  REQ='$(KOREADER_REQUIRES)' $(LUA) -e 'local u=dofile("library.koplugin/libraryupdate.lua"); local r=os.getenv("REQ"); if not u.normalizeKoreaderVersion(r) then error("KOREADER_REQUIRES is not a KOReader version ("..tostring(r).."). Use vYYYY.MM or vYYYY.MM-N.") end' || exit 1; \
 	  printf 'Requires KOReader: %s\n' "$(KOREADER_REQUIRES)" >> dist/release-notes.txt; \
 	fi; \
-	echo "Paste dist/release-notes.txt into the GitLab release notes."; \
+	echo "Paste dist/release-notes.txt into the GitHub release notes."; \
 	cat dist/release-notes.txt
 
 clean:

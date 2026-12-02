@@ -215,26 +215,31 @@ describe("SHA256 line in release notes", function()
 end)
 
 describe("release document", function()
-    it("picks the generic package zip and ignores source archives", function()
-        local body = [[{"tag_name":"v0.7.1","description":"Fixes a crash.\n\nSHA256: ]]
-            .. HASH .. [[","assets":{"links":[
-            {"name":"library.koplugin-v0.7.1.zip (Kindle)","url":"https://gitlab.com/api/v4/projects/1/packages/generic/library-gui/0.7.1/library.koplugin-v0.7.1.zip"},
-            {"name":"source","url":"https://gitlab.com/example/archive.zip"}
-        ]}}]]
+    it("reads the GitHub Releases endpoints", function()
+        eq(Update.LATEST_URL, "https://api.github.com/repos/voantony/koreader-library-gui/releases/latest")
+        eq(Update.FALLBACK_URL, "https://api.github.com/repos/voantony/koreader-library-gui/releases?per_page=1")
+    end)
+
+    it("picks the plugin zip asset and ignores SHA256SUMS and source archives", function()
+        local body = [[{"tag_name":"v0.7.1","draft":false,"prerelease":false,"body":"Fixes a crash.\n\nSHA256: ]]
+            .. HASH .. [[","tarball_url":"https://api.github.com/repos/voantony/koreader-library-gui/tarball/v0.7.1","zipball_url":"https://api.github.com/repos/voantony/koreader-library-gui/zipball/v0.7.1","assets":[
+            {"name":"library.koplugin-v0.7.1.zip","browser_download_url":"https://github.com/voantony/koreader-library-gui/releases/download/v0.7.1/library.koplugin-v0.7.1.zip"},
+            {"name":"SHA256SUMS","browser_download_url":"https://github.com/voantony/koreader-library-gui/releases/download/v0.7.1/SHA256SUMS"}
+        ]}]]
         local release = Update.decodeRelease(body)
         eq(release.tag_name, "v0.7.1")
-        eq(Update.parseSha256(release.description), HASH)
+        eq(Update.parseSha256(release.body), HASH)
         local asset = Update.pickAsset(release, "0.7.1")
         eq(asset.name, "library.koplugin-v0.7.1.zip")
-        eq(asset.url:find("/packages/generic/", 1, true) ~= nil, true)
+        eq(asset.url:find("/releases/download/", 1, true) ~= nil, true)
         eq(Update.pickAsset(release, "0.7.0"), nil)
         local list = Update.decodeRelease("[" .. body .. "]")
         eq(Update.normalizeRelease(list).tag_name, "v0.7.1")
     end)
 
     it("decodes a JSON string escape", function()
-        local value = Update.decodeJson('{"description":"line\\nnext"}')
-        eq(value.description, "line\nnext")
+        local value = Update.decodeJson('{"body":"line\\nnext"}')
+        eq(value.body, "line\nnext")
     end)
 end)
 
@@ -509,16 +514,16 @@ describe("Requires KOReader line", function()
 end)
 
 describe("updater decision", function()
-    local function release(description, tag)
+    local function release(body, tag)
         return {
             tag_name = tag or "v0.8.0",
-            description = description,
-            assets = { links = {
+            body = body,
+            assets = {
                 {
                     name = "library.koplugin-v0.8.0.zip",
-                    url = "https://example.test/library.koplugin-v0.8.0.zip",
+                    browser_download_url = "https://example.test/library.koplugin-v0.8.0.zip",
                 },
-            } },
+            },
         }
     end
 
@@ -529,6 +534,20 @@ describe("updater decision", function()
     local function withRequire(version)
         return notes("\nRequires KOReader: " .. version)
     end
+
+    it("reads the notes the release workflow publishes on GitHub", function()
+        -- .github/workflows/release.yml builds the body from the changelog,
+        -- then a Kindle zip line, the hash in backticks, and the minimum.
+        local published = "Fixes a crash.\n\n**Kindle zip:** `library.koplugin-v0.8.0.zip`.\n\nSHA256: `"
+            .. HASH .. "`\nRequires KOReader: v2025.04"
+        local plan = Update.planRelease("install", release(published), "0.7.5", "v2025.04")
+        eq(plan.action, "install")
+        eq(plan.download_now, true)
+        eq(plan.sha, HASH)
+        eq(plan.required, "v2025.04")
+        eq(plan.url, "https://example.test/library.koplugin-v0.8.0.zip")
+        eq(Update.planRelease("install", release(published), "0.7.5", "v2024.11").action, "blocked")
+    end)
 
     it("downloads when no minimum is declared", function()
         local plan = Update.planRelease("install", release(notes()), "0.7.5", "v2024.11")

@@ -1,5 +1,5 @@
 --[[--
-Check GitLab for a newer Library GUI release and install it.
+Check GitHub for a newer Library GUI release and install it.
 
 The plugin folder is only code. Settings live in KOReader's settings
 (G_reader_settings, library_index.lua). Cover thumbnails and the timing
@@ -10,7 +10,7 @@ The installed version is the `version` field in _meta.lua. `make zip`
 stamps that field in the staged copy from the Makefile VERSION.
 
 A release is newer when its tag is a higher dotted version. The zip is
-the generic-package asset named library.koplugin-vX.zip. Its SHA256 is
+the release asset named library.koplugin-vX.zip. Its SHA256 is
 the `SHA256: <hex>` line in the release notes. v0.7.1 published that
 hash as `SHA256 `<hex>``; both forms are accepted. A missing or
 mismatched hash aborts before the plugin folder is changed.
@@ -37,9 +37,9 @@ M.PLUGIN_DIRNAME = "library.koplugin"
 M.WEEK_SECONDS = 7 * 24 * 60 * 60
 M.DAY_SECONDS = 24 * 60 * 60
 M.NOTES_LIMIT = 700
-M.PROJECT = "antonyvo%2Fkoreader-library-gui"
-M.LATEST_URL = "https://gitlab.com/api/v4/projects/" .. M.PROJECT .. "/releases/permalink/latest"
-M.FALLBACK_URL = "https://gitlab.com/api/v4/projects/" .. M.PROJECT .. "/releases?per_page=1"
+M.REPO = "voantony/koreader-library-gui"
+M.LATEST_URL = "https://api.github.com/repos/" .. M.REPO .. "/releases/latest"
+M.FALLBACK_URL = "https://api.github.com/repos/" .. M.REPO .. "/releases?per_page=1"
 
 local function trim(s)
     return (s:gsub("^%s+", ""):gsub("%s+$", ""))
@@ -250,7 +250,7 @@ function M.parseRequiresKoreader(text)
 end
 
 --- Release notes for the dialog: checksum and install lines removed, and
--- the light markup GitLab releases use turned into plain text.
+-- the light markup the release notes use turned into plain text.
 function M.shortNotes(description)
     if type(description) ~= "string" or description == "" then return "" end
     local kept = {}
@@ -280,19 +280,21 @@ function M.tagVersion(tag)
     return v:gsub("^[vV]", "")
 end
 
---- The generic-package zip for this version. Source archives are ignored.
+--- The plugin zip asset for this version: a GitHub release asset named
+-- exactly library.koplugin-vX.zip, downloaded from its
+-- browser_download_url. The SHA256SUMS asset is ignored, and so are the
+-- source archives (those are not in assets at all, only tarball_url /
+-- zipball_url fields).
 function M.pickAsset(release, version)
     if type(release) ~= "table" or type(version) ~= "string" then return nil end
     local assets = release.assets
-    local links = type(assets) == "table" and assets.links or nil
-    if type(links) ~= "table" then return nil end
+    if type(assets) ~= "table" then return nil end
     local want = "library.koplugin-v" .. version .. ".zip"
-    for i = 1, #links do
-        local link = links[i]
-        local name = type(link) == "table" and link.name or nil
-        local url = type(link) == "table" and link.url or nil
-        if type(name) == "string" and type(url) == "string" and url ~= ""
-                and name:find(want, 1, true) then
+    for i = 1, #assets do
+        local asset = assets[i]
+        local name = type(asset) == "table" and asset.name or nil
+        local url = type(asset) == "table" and asset.browser_download_url or nil
+        if name == want and type(url) == "string" and url ~= "" then
             return { name = want, url = url }
         end
     end
@@ -665,7 +667,7 @@ function M.restoreBackup(fs, plugin_dir, bak)
 end
 
 ----------------------------------------------------------------------------
--- JSON (GitLab's release document). rapidjson is used when KOReader has it.
+-- JSON (GitHub's release document). rapidjson is used when KOReader has it.
 ----------------------------------------------------------------------------
 
 local function utf8encode(cp)
@@ -1172,7 +1174,7 @@ function M.fetchRelease()
     if type(body) ~= "string" then
         body, err = M.httpGet(M.FALLBACK_URL)
     end
-    if type(body) ~= "string" then return nil, err or "couldn't reach GitLab" end
+    if type(body) ~= "string" then return nil, err or "couldn't reach GitHub" end
     return M.decodeRelease(body)
 end
 
@@ -1471,7 +1473,11 @@ end
 function M.planRelease(mode, release, plugin_version, koreader_rev, version_mod)
     mode = mode or "manual"
     release = type(release) == "table" and release or {}
-    local description = type(release.description) == "string" and release.description or ""
+    -- GitHub calls the release notes `body` (the release workflow publishes
+    -- the same SHA256: and Requires KOReader: lines there). `description`
+    -- is accepted as a fallback for documents in the old shape.
+    local description = type(release.body) == "string" and release.body
+        or (type(release.description) == "string" and release.description or "")
     local version = M.tagVersion(release.tag_name)
     local sha = M.parseSha256(description)
     local asset = version and M.pickAsset(release, version) or nil
@@ -1522,7 +1528,7 @@ function M.planRelease(mode, release, plugin_version, koreader_rev, version_mod)
     }
 end
 
---- Query GitLab. allow_install shows Update. silent_current skips "up to date".
+--- Query GitHub. allow_install shows Update. silent_current skips "up to date".
 function M.check(plugin, opts)
     opts = opts or {}
     if M._busy then return end
