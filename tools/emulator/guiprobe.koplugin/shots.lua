@@ -2111,5 +2111,33 @@ scenarios.returnmenu = function()
     end)
 end
 
+scenarios.transfer = function()
+    whenLibrary(function()
+        q(0.4, function()
+            dismissNotices()
+            local plugin = lib()
+            local ok = plugin and plugin.openTransfer and plugin:openTransfer(V())
+            P("transfer opened", tostring(ok))
+            if not ok then
+                state.ok = false
+                P("FAIL transfer did not open")
+            end
+        end)
+        q(1.2, function()
+            local stack = UIManager._window_stack or {}
+            local top = stack[#stack] and stack[#stack].widget
+            P("transfer top", top and top.name)
+            local title = findAnywhere("Receive books over Wi%-Fi")
+            local url = findAnywhere("http://")
+            P("transfer texts", tostring(title), tostring(url))
+            if not (top and top.name == "LibraryTransferDialog") then
+                state.ok = false
+                P("FAIL transfer dialog not on top")
+            end
+            shot("transfer-qr")
+        end)
+    end)
+end
+
 return scenarios
 end

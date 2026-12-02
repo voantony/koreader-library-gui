@@ -75,6 +75,7 @@ require("librarytheme_spec") -- Colorsoft / Kaleido 3 theme engine, vivid boost,
 require("libraryfinished_spec") -- book finished celebration: stats, next-up, star rating
 require("librarysimpleui_spec") -- opt-in SimpleUI navigation action
 require("librarysleep_spec") -- Sleep Screen Studio modes, snapshot/restore
+require("librarytransfer_spec") -- QR Wi-Fi "Send to Reader" book drop (#44)
 
 io.write("\n")
 for _, f in ipairs(failures) do print("FAIL: " .. f) end

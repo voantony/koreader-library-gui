@@ -1626,6 +1626,40 @@ function Library:onRescanLibrary()
     return true
 end
 
+--- "Receive books over Wi-Fi" (#44): a short-lived LAN upload page with a
+-- random token URL, shown as a QR dialog (librarytransfer.lua). Books land
+-- in the Library folder. Prompts to turn Wi-Fi on when it is off.
+function Library:openTransfer(view)
+    view = view or shared.view
+    if Device:hasWifiToggle() then
+        local ok, NetworkMgr = pcall(require, "ui/network/manager")
+        if ok and NetworkMgr and NetworkMgr.isWifiOn and not NetworkMgr:isWifiOn() then
+            local ConfirmBox = require("ui/widget/confirmbox")
+            self:showOverLibrary(ConfirmBox:new{
+                text = _("Wi-Fi is off. Turn it on to receive books?"),
+                ok_text = _("Turn on Wi-Fi"),
+                ok_callback = function()
+                    local done = function() self:openTransfer(view) end
+                    if NetworkMgr.turnOnWifi then NetworkMgr:turnOnWifi(done)
+                    elseif NetworkMgr.requestToTurnOnWifi then NetworkMgr:requestToTurnOnWifi(done) end
+                end,
+                cancel_text = _("Cancel"),
+            }, view)
+            return false
+        end
+    end
+    local Transfer = require("librarytransfer")
+    local dialog, err = Transfer.showDialog(self, view)
+    if not dialog then
+        self:showOverLibrary(InfoMessage:new{
+            text = T(_("Could not start the Wi-Fi receiver: %1"), tostring(err)),
+            timeout = 3,
+        }, view)
+        return false
+    end
+    return true
+end
+
 function Library:onViewClosed(view)
     if shared.view == view then shared.view = nil end
 end
@@ -2615,6 +2649,13 @@ function Library:showLibraryMenu(view)
             callback = function()
                 close()
                 self:onRescanLibrary()
+            end,
+        },
+        {
+            text = _("Receive books over Wi-Fi"),
+            callback = function()
+                close()
+                self:openTransfer(view)
             end,
         },
     })
@@ -4191,6 +4232,11 @@ function Library:addToMainMenu(menu_items)
                 keep_menu_open = true,
                 callback = function() self:onRescanLibrary() end,
                 separator = true,
+            },
+            {
+                text = _("Receive books over Wi-Fi"),
+                help_text = _("Show a QR code and web address for this reader. On a phone or computer on the same Wi-Fi, open the address and send book files; they land in the Library folder. The address carries a one-time code and the receiver stops by itself after 10 quiet minutes."),
+                callback = function() self:openTransfer() end,
             },
             {
                 text = _("Reading log"),
