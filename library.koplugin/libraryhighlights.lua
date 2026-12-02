@@ -340,13 +340,33 @@ end
 local function themeColor(hex)
     local ok, Theme = pcall(require, "librarytheme")
     if ok and type(Theme) == "table" and type(Theme.color) == "function" then
-        local okc, c = pcall(Theme.color, Theme, hex)
-        if okc and c then return c end
+        local okc, c = pcall(Theme.color, hex)
+        if okc and not rawequal(c, nil) then return c end
     end
     local Blitbuffer = require("ffi/blitbuffer")
     local okc, c = pcall(Blitbuffer.colorFromString, hex)
-    if okc and c then return c end
+    if okc and not rawequal(c, nil) then return c end
     return Blitbuffer.COLOR_BLACK
+end
+
+local function paintColorRect(bb, x, y, w, h, color, r)
+    local Blitbuffer = require("ffi/blitbuffer")
+    local is_gray = Blitbuffer.isColor8 and Blitbuffer.isColor8(color)
+    if r and r > 0 then
+        if bb.paintRoundedRectRGB32 and not is_gray then
+            bb:paintRoundedRectRGB32(x, y, w, h, color, r)
+        elseif bb.paintRoundedRect then
+            bb:paintRoundedRect(x, y, w, h, color, r)
+        else
+            bb:paintRect(x, y, w, h, color)
+        end
+    else
+        if bb.paintRectRGB32 and not is_gray then
+            bb:paintRectRGB32(x, y, w, h, color)
+        else
+            bb:paintRect(x, y, w, h, color)
+        end
+    end
 end
 
 --- The bar color for a record: its Kaleido accent on a color screen,
@@ -440,7 +460,6 @@ end
 function M.show(plugin)
     local Blitbuffer = require("ffi/blitbuffer")
     local Button = require("ui/widget/button")
-    local CenterContainer = require("ui/widget/container/centercontainer")
     local Device = require("device")
     local Font = require("ui/font")
     local FrameContainer = require("ui/widget/container/framecontainer")
@@ -453,6 +472,7 @@ function M.show(plugin)
     local Size = require("ui/size")
     local TextBoxWidget = require("ui/widget/textboxwidget")
     local TextWidget = require("ui/widget/textwidget")
+    local TopContainer = require("ui/widget/container/topcontainer")
     local UIManager = require("ui/uimanager")
     local VerticalGroup = require("ui/widget/verticalgroup")
     local VerticalSpan = require("ui/widget/verticalspan")
@@ -462,80 +482,167 @@ function M.show(plugin)
     local items = M.collectFromPlugin(plugin)
     local state = { color = "all", query = "", page = 1 }
     local PER_PAGE = 4
+    local lib_view = plugin.shared and plugin.shared.view
+
+    local function accentColor()
+        local ok, Theme = pcall(require, "librarytheme")
+        if ok and type(Theme) == "table" and type(Theme.current) == "function" and type(Theme.colorOr) == "function" then
+            local okc, t = pcall(Theme.current)
+            if okc and type(t) == "table" then
+                return Theme.colorOr(t, t.accent, Blitbuffer.COLOR_GRAY_2)
+            end
+        end
+        if Device.screen and Device.screen.isColorScreen and Device.screen:isColorScreen() then
+            return themeColor("#1F5F6B")
+        end
+        return Blitbuffer.COLOR_GRAY_2
+    end
 
     local Widget = require("ui/widget/widget")
+    local BAR_W = math.max(8, Screen:scaleBySize(6))
     local Bar = Widget:extend{}
     function Bar:getSize()
-        return Geom:new{ w = 6, h = self.height or 10 }
+        return Geom:new{ w = BAR_W, h = self.height or 10 }
     end
     function Bar:paintTo(bb, x, y)
-        bb:paintRect(x, y, 6, self.height or 10, self.color or Blitbuffer.COLOR_BLACK)
+        paintColorRect(bb, x, y, BAR_W, self.height or 10, self.color or Blitbuffer.COLOR_BLACK, math.floor(BAR_W / 2))
     end
 
     local Card = InputContainer:extend{}
     function Card:init()
-        if self[1] then self.dimen = self[1]:getSize() end
+        local sz = self[1] and self[1]:getSize() or Geom:new{ w = 0, h = 0 }
+        self.dimen = Geom:new{ x = 0, y = 0, w = sz.w, h = sz.h }
         self.ges_events = {
-            TapCard = { GestureRange:new{ ges = "tap", range = self.dimen } },
+            TapCard = { GestureRange:new{ ges = "tap", range = function() return self.dimen end } },
         }
+    end
+    function Card:paintTo(bb, x, y)
+        self.dimen.x, self.dimen.y = x, y
+        InputContainer.paintTo(self, bb, x, y)
     end
     function Card:onTapCard()
         if self.callback then self.callback() end
         return true
     end
 
-    local View = InputContainer:extend{ name = "library_highlights" }
+    local ChipBtn = InputContainer:extend{}
+    function ChipBtn:init()
+        local fg = self.active and Blitbuffer.COLOR_WHITE or Blitbuffer.COLOR_BLACK
+        local bg = self.active and (self.fill or Blitbuffer.COLOR_GRAY_2) or Blitbuffer.COLOR_WHITE
+        local border = self.active and bg or Blitbuffer.COLOR_GRAY_7
+        local label = TextWidget:new{
+            text = self.text or "",
+            face = Font:getFace("cfont", 17),
+            bold = self.active,
+            fgcolor = fg,
+            bgcolor = bg,
+        }
+        local pad_x = Size.padding.default + 4
+        local pad_y = Size.padding.small + 2
+        local radius = math.floor((label:getSize().h + 2 * pad_y) / 2)
+        self[1] = FrameContainer:new{
+            padding = 0,
+            padding_left = pad_x,
+            padding_right = pad_x,
+            padding_top = pad_y,
+            padding_bottom = pad_y,
+            margin = 0,
+            bordersize = Size.border.thin,
+            color = border,
+            background = bg,
+            radius = radius,
+            label,
+        }
+        local sz = self[1]:getSize()
+        self.dimen = Geom:new{ x = 0, y = 0, w = sz.w, h = sz.h }
+        self.ges_events = {
+            TapChip = { GestureRange:new{ ges = "tap", range = function() return self.dimen end } },
+        }
+    end
+    function ChipBtn:paintTo(bb, x, y)
+        self.dimen.x, self.dimen.y = x, y
+        InputContainer.paintTo(self, bb, x, y)
+    end
+    function ChipBtn:onTapChip()
+        if self.callback then self.callback() end
+        return true
+    end
+
+    local View = InputContainer:extend{ name = "library_highlights", covers_fullscreen = true }
     local view
+
+    local function closeView()
+        if plugin and plugin.closeOverLibrary then
+            plugin:closeOverLibrary(view, lib_view)
+        else
+            UIManager:close(view)
+        end
+    end
 
     local function filtered()
         return M.filter(items, { color = state.color, query = state.query })
     end
 
-    local function textRow(text, size, bold, width)
+    local function textRow(text, size, bold, width, fg)
         return TextBoxWidget:new{
             text = text, face = Font:getFace(bold and "cfont" or "smallinfofont", size),
+            fgcolor = fg or Blitbuffer.COLOR_BLACK,
             width = width, alignment = "left",
         }
     end
 
     local function build()
         local width = Screen:getWidth()
-        local margin = Size.padding.large
+        local height = Screen:getHeight()
+        local margin = Size.padding.large * 2
         local inner = width - 2 * margin
         local list = filtered()
         local pages = math.max(1, math.ceil(#list / PER_PAGE))
         if state.page > pages then state.page = pages end
         local group = VerticalGroup:new{ align = "left" }
+        local accent = accentColor()
+        local is_color = Device.screen and Device.screen.isColorScreen and Device.screen:isColorScreen()
 
         local title = HorizontalGroup:new{
-            TextWidget:new{ text = _("Highlights"), face = Font:getFace("cfont", 30), bold = true },
+            align = "center",
+            TextWidget:new{ text = _("Highlights"), face = Font:getFace("cfont", 28), bold = true },
             HorizontalSpan:new{ width = Size.padding.default },
             TextWidget:new{
                 text = tostring(#list), face = Font:getFace("smallinfofont", 20),
-                fgcolor = Blitbuffer.COLOR_DARK_GRAY,
+                fgcolor = Blitbuffer.COLOR_GRAY_5,
             },
         }
         group[#group + 1] = title
         group[#group + 1] = VerticalSpan:new{ width = Size.padding.default }
 
-        -- Filter chips.
-        local chips = HorizontalGroup:new{}
+        -- Filter chips (filled pill when active, subtle outline when inactive).
+        local chips = HorizontalGroup:new{ align = "center" }
         for _, chip in ipairs(M.CHIPS) do
             local active = state.color == chip.id
-            chips[#chips + 1] = Button:new{
-                text = chip.label, no_border = not active, radius = Size.radius.window,
-                padding_h = Size.padding.default, margin = 0,
+            local chip_fill = accent
+            if is_color and chip.id ~= "all" and chip.id ~= "notes" then
+                chip_fill = themeColor(M.colorInfo(chip.id).hex)
+            end
+            chips[#chips + 1] = ChipBtn:new{
+                text = chip.label,
+                active = active,
+                fill = chip_fill,
                 callback = function() state.color = chip.id state.page = 1 view:rebuild() end,
             }
             chips[#chips + 1] = HorizontalSpan:new{ width = Size.padding.small }
         end
         group[#group + 1] = chips
-        group[#group + 1] = VerticalSpan:new{ width = Size.padding.small }
+        group[#group + 1] = VerticalSpan:new{ width = Size.padding.default }
 
-        -- Search row.
+        -- Search row (matches exact card width).
         group[#group + 1] = Button:new{
             text = state.query ~= "" and (_("Search: ") .. state.query) or _("Search highlights…"),
-            width = inner, text_justified = false,
+            width = inner,
+            margin = 0,
+            radius = Size.radius.window or 10,
+            padding = Size.padding.default,
+            bordersize = Size.border.thin,
+            text_justified = false,
             callback = function()
                 local dialog
                 dialog = InputDialog:new{
@@ -564,19 +671,19 @@ function M.show(plugin)
         group[#group + 1] = VerticalSpan:new{ width = Size.padding.default }
 
         if #list == 0 then
-            group[#group + 1] = textRow(_("No highlights yet. Highlight a passage in a book and it will appear here."), 20, false, inner)
+            group[#group + 1] = textRow(_("No highlights yet. Highlight a passage in a book and it will appear here."), 20, false, inner, Blitbuffer.COLOR_GRAY_4)
         end
         local first = (state.page - 1) * PER_PAGE + 1
         local last = math.min(#list, first + PER_PAGE - 1)
         for i = first, last do
             local item = list[i]
             local info = M.colorInfo(item.color)
-            local card_inner = inner - 5 * Size.padding.default - 6
+            local card_inner = inner - 3 * Size.padding.default - BAR_W - 4
             local body = VerticalGroup:new{ align = "left" }
-            body[#body + 1] = textRow(item.text, 21, false, card_inner)
+            body[#body + 1] = textRow(item.text, 20, false, card_inner)
             if item.note and item.note ~= "" then
                 body[#body + 1] = VerticalSpan:new{ width = Size.padding.small }
-                body[#body + 1] = textRow(_("Note: ") .. item.note, 19, false, card_inner)
+                body[#body + 1] = textRow(_("Note: ") .. item.note, 18, false, card_inner, Blitbuffer.COLOR_GRAY_3)
             end
             body[#body + 1] = VerticalSpan:new{ width = Size.padding.small }
             local meta = info.label
@@ -584,21 +691,26 @@ function M.show(plugin)
             if item.chapter ~= "" then meta = meta .. " · " .. item.chapter end
             if item.pageno then meta = meta .. " · p. " .. item.pageno end
             if item.datetime ~= "" then meta = meta .. " · " .. item.datetime:sub(1, 10) end
-            body[#body + 1] = textRow(meta, 17, false, card_inner)
+            body[#body + 1] = textRow(meta, 16, false, card_inner, Blitbuffer.COLOR_GRAY_5)
             local bar = Bar:new{ height = body:getSize().h, color = M.cardColor(item) }
             local row = HorizontalGroup:new{
+                align = "center",
                 bar,
                 HorizontalSpan:new{ width = Size.padding.default },
                 body,
             }
             local card = Card:new{
                 callback = function()
-                    UIManager:close(view)
-                    M.jumpTo(plugin, item, view)
+                    closeView()
+                    UIManager:nextTick(function() M.jumpTo(plugin, item, lib_view) end)
                 end,
                 FrameContainer:new{
-                    bordersize = Size.line.thin, radius = Size.radius.default,
-                    padding = Size.padding.default, margin = 0,
+                    width = inner,
+                    bordersize = Size.border.thin,
+                    color = Blitbuffer.COLOR_GRAY_7,
+                    radius = Size.radius.window or 10,
+                    padding = Size.padding.default,
+                    margin = 0,
                     background = Blitbuffer.COLOR_WHITE,
                     row,
                 },
@@ -608,9 +720,10 @@ function M.show(plugin)
         end
 
         -- Footer: paging, export, close.
-        local footer = HorizontalGroup:new{}
+        local btn_r = Size.radius.window or 10
+        local footer = HorizontalGroup:new{ align = "center" }
         footer[#footer + 1] = Button:new{
-            text = _("‹ Prev"), enabled = state.page > 1,
+            text = _("‹ Prev"), enabled = state.page > 1, radius = btn_r, padding = Size.padding.default,
             callback = function() state.page = state.page - 1 view:rebuild() end,
         }
         footer[#footer + 1] = HorizontalSpan:new{ width = Size.padding.default }
@@ -620,12 +733,12 @@ function M.show(plugin)
         }
         footer[#footer + 1] = HorizontalSpan:new{ width = Size.padding.default }
         footer[#footer + 1] = Button:new{
-            text = _("Next ›"), enabled = state.page < pages,
+            text = _("Next ›"), enabled = state.page < pages, radius = btn_r, padding = Size.padding.default,
             callback = function() state.page = state.page + 1 view:rebuild() end,
         }
         footer[#footer + 1] = HorizontalSpan:new{ width = Size.padding.large }
         footer[#footer + 1] = Button:new{
-            text = _("Export"),
+            text = _("Export"), radius = btn_r, padding = Size.padding.default,
             callback = function()
                 local InfoMessage = require("ui/widget/infomessage")
                 local path, err = M.exportMarkdown(filtered(), _("Highlights"))
@@ -637,14 +750,19 @@ function M.show(plugin)
         }
         footer[#footer + 1] = HorizontalSpan:new{ width = Size.padding.default }
         footer[#footer + 1] = Button:new{
-            text = _("Close"), callback = function() UIManager:close(view) end,
+            text = _("Close"), radius = btn_r, padding = Size.padding.default,
+            callback = closeView,
         }
         group[#group + 1] = footer
 
         return FrameContainer:new{
-            bordersize = 0, padding = margin, margin = 0,
+            width = width,
+            height = height,
+            bordersize = 0,
+            padding = margin,
+            margin = 0,
             background = Blitbuffer.COLOR_WHITE,
-            CenterContainer:new{ dimen = Geom:new{ w = width, h = Screen:getHeight() }, group },
+            TopContainer:new{ dimen = Geom:new{ w = inner, h = height - 2 * margin }, group },
         }
     end
 
@@ -657,12 +775,12 @@ function M.show(plugin)
         UIManager:setDirty(self, "ui")
     end
     function View:onClose()
-        UIManager:setDirty(nil, "full")
+        closeView()
         return true
     end
 
     view = View:new{}
-    plugin:showOverLibrary(view, nil)
+    plugin:showOverLibrary(view, lib_view)
     return view
 end
 
