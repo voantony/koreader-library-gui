@@ -288,32 +288,26 @@ end
 --- Theme tokens: the Phase 1 theme module when it is there, monochrome
 -- Blitbuffer colours otherwise (B&W screens keep the exact old look).
 function Finished.theme()
+    local Blitbuffer = require("ffi/blitbuffer")
+    local fallback = {
+        accent = Blitbuffer.COLOR_BLACK,
+        accent_text = Blitbuffer.COLOR_BLACK,
+        surface = Blitbuffer.COLOR_GRAY_E or Blitbuffer.COLOR_LIGHT_GRAY,
+        badge = Blitbuffer.COLOR_BLACK,
+    }
     local ok, Theme = pcall(require, "librarytheme")
-    if ok and type(Theme) == "table" then
-        local tokens
-        if type(Theme.current) == "function" then
-            local okc, t = pcall(Theme.current)
-            if okc then tokens = t end
-        elseif type(Theme.resolve) == "function" then
-            local okc, t = pcall(Theme.resolve, nil, false, false)
-            if okc then tokens = t end
-        end
-        if type(tokens) == "table" and tokens.accent then
+    if ok and type(Theme) == "table" and type(Theme.current) == "function" and type(Theme.colorOr) == "function" then
+        local okc, tokens = pcall(Theme.current)
+        if okc and type(tokens) == "table" then
             return {
-                accent = tokens.accent,
-                accent_text = tokens.accent_text or tokens.accent,
-                surface = tokens.soft_surface or tokens.surface,
-                badge = tokens.read_badge or tokens.accent,
+                accent = Theme.colorOr(tokens, tokens.accent, fallback.accent),
+                accent_text = Theme.colorOr(tokens, tokens.accent, fallback.accent_text),
+                surface = Theme.colorOr(tokens, tokens.soft_surface, fallback.surface),
+                badge = Theme.colorOr(tokens, tokens.read_badge or tokens.accent, fallback.badge),
             }
         end
     end
-    local Blitbuffer = require("ffi/blitbuffer")
-    return {
-        accent = Blitbuffer.COLOR_BLACK,
-        accent_text = Blitbuffer.COLOR_BLACK,
-        surface = Blitbuffer.COLOR_LIGHT_GRAY,
-        badge = Blitbuffer.COLOR_BLACK,
-    }
+    return fallback
 end
 
 --- Build the celebration dialog. opts:
@@ -375,12 +369,17 @@ function Finished.newDialog(opts)
             fgcolor = theme.accent_text,
         }
         self[1] = self.label
-        self.dimen = self.label:getSize()
+        local sz = self.label:getSize()
+        self.dimen = Geom:new{ x = 0, y = 0, w = sz.w, h = sz.h }
         self.ges_events = {
             TapStar = {
                 GestureRange:new{ ges = "tap", range = function() return self.dimen end },
             },
         }
+    end
+    function Star:paintTo(bb, x, y)
+        self.dimen.x, self.dimen.y = x, y
+        InputContainer.paintTo(self, bb, x, y)
     end
     function Star:onTapStar()
         if self.on_tap then self.on_tap(self.index) end
@@ -395,10 +394,12 @@ function Finished.newDialog(opts)
     -- One stat pill: "Time · 7h 25m"
     --------------------------------------------------------------------
     local function pill(label, value)
+        local bg = theme.surface or WHITE
         local text = TextWidget:new{
             text = label .. "  " .. value,
             face = face("cfont", 19),
             fgcolor = BLACK,
+            bgcolor = bg,
         }
         local h = text:getSize().h
         return FrameContainer:new{
@@ -408,8 +409,8 @@ function Finished.newDialog(opts)
             padding_top = Size.padding.small,
             padding_bottom = Size.padding.small,
             bordersize = Size.border.thin,
-            color = BLACK,
-            background = theme.surface or WHITE,
+            color = Blitbuffer.COLOR_GRAY_7 or BLACK,
+            background = bg,
             radius = math.floor((h + 2 * Size.padding.small) / 2),
             text,
         }
@@ -439,15 +440,17 @@ function Finished.newDialog(opts)
             if ok and Tiles and Tiles.getCover and opts.cover_cache then
                 local bb = Tiles.getCover(opts.cover_cache, opts.covers or {}, book, cover_w, cover_h)
                 if bb then
-                    cover_widget = ImageWidget:new{ image = bb, width = cover_w, height = cover_h }
+                    -- cover_cache owns `bb`: never dispose it when this dialog closes
+                    cover_widget = ImageWidget:new{ image = bb, image_disposable = false, width = cover_w, height = cover_h }
                 end
             end
         end
         if not cover_widget then
+            local bg = theme.surface or WHITE
             cover_widget = FrameContainer:new{
-                bordersize = Size.border.default,
-                color = BLACK,
-                background = theme.surface or WHITE,
+                bordersize = Size.border.thin,
+                color = Blitbuffer.COLOR_GRAY_7 or BLACK,
+                background = bg,
                 width = cover_w,
                 height = cover_h,
                 CenterContainer:new{
@@ -455,8 +458,9 @@ function Finished.newDialog(opts)
                     TextBoxWidget:new{
                         text = model.title,
                         face = face("cfont", 20),
-                        width = math.floor(cover_w * 0.72),
+                        width = math.floor(cover_w * 0.78),
                         alignment = "center",
+                        bgcolor = bg,
                     },
                 },
             }
@@ -513,10 +517,13 @@ function Finished.newDialog(opts)
 
         -- Next up: the series CTA, or Want to Read mini-cards.
         local content_w = math.floor(sw * 0.78)
+        local btn_radius = Size.radius.window or 10
         if model.next_book then
             rows[#rows + 1] = Button:new{
                 text = T(_("Start Next: %1"), model.next_label),
                 width = content_w,
+                radius = btn_radius,
+                padding = Size.padding.default,
                 callback = function()
                     if opts.on_start_next then opts.on_start_next(model.next_book) end
                 end,
@@ -534,6 +541,8 @@ function Finished.newDialog(opts)
                 rows[#rows + 1] = Button:new{
                     text = titleOf(suggestion),
                     width = content_w,
+                    radius = btn_radius,
+                    padding = Size.padding.default,
                     callback = function()
                         if opts.on_open then opts.on_open(suggestion) end
                     end,
@@ -547,6 +556,8 @@ function Finished.newDialog(opts)
         local buttons = HorizontalGroup:new{ align = "center" }
         buttons[#buttons + 1] = Button:new{
             text = _("Return to Library"),
+            radius = btn_radius,
+            padding = Size.padding.default,
             callback = function()
                 if opts.on_return then opts.on_return()
                 elseif opts.on_close then opts.on_close() end
@@ -555,6 +566,8 @@ function Finished.newDialog(opts)
         buttons[#buttons + 1] = hgap(Size.padding.default)
         buttons[#buttons + 1] = Button:new{
             text = _("Close"),
+            radius = btn_radius,
+            padding = Size.padding.default,
             callback = function()
                 if opts.on_close then opts.on_close() end
             end,
@@ -567,7 +580,7 @@ function Finished.newDialog(opts)
             bordersize = Size.border.default,
             color = BLACK,
             background = WHITE,
-            radius = Size.radius.default or 12,
+            radius = Screen:scaleBySize(14),
             rows,
         }
         self[1] = CenterContainer:new{

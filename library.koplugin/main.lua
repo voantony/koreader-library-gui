@@ -2054,7 +2054,21 @@ function Library:showBookFinished(book, view, opts)
         local ok, target = pcall(self.seriesTarget, self, 1)
         if ok then nxt = target end
     end
-    local model = Finished.buildModel(book, opts.stats, all, want, nxt)
+    local book_stats = opts.stats
+    if not book_stats and self.ui then
+        local ds = self.ui.doc_settings
+        local st = ds and ds.readSetting and ds:readSetting("stats")
+        local total_pages = self.ui.document and self.ui.document.getPageCount
+            and select(2, pcall(self.ui.document.getPageCount, self.ui.document))
+        if type(st) == "table" or tonumber(total_pages) then
+            book_stats = {
+                total_time = type(st) == "table" and tonumber(st.total_time_in_sec) or nil,
+                pages_read = type(st) == "table" and tonumber(st.pages) or tonumber(total_pages),
+                total_pages = tonumber(total_pages),
+            }
+        end
+    end
+    local model = Finished.buildModel(book, book_stats, all, want, nxt)
 
     local Covers = require("librarycovers")
     local Tiles = require("librarytile")
