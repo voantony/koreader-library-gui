@@ -25,6 +25,13 @@ local VerticalSpan = require("ui/widget/verticalspan")
 local Widget = require("ui/widget/widget")
 local Screen = Device.screen
 local Core = require("librarycore")
+local Theme = require("librarytheme")
+
+-- Resolved theme tokens for this paint/build. Monochrome themes keep the
+-- original Blitbuffer grays everywhere below (Theme.colorOr falls back).
+local function theme()
+    return Theme.current()
+end
 local _ = require("gettext")
 local T = require("ffi/util").template
 
@@ -230,8 +237,16 @@ function Shadow:paintTo(bb, x, y)
     local o = self.offset
     self.dimen = Geom:new{ x = x, y = y, w = s.w + self.depth, h = s.h + self.depth }
     if self.stack then
-        -- a second "book" behind: a white sheet with a grey edge
-        bb:paintRect(x + 2 * o, y + 2 * o, s.w, s.h, Blitbuffer.COLOR_GRAY_9)
+        -- Two-layer stacked silhouette (Series / group tiles): a tinted
+        -- back book, then a white sheet with an edged border in front of
+        -- it. On colour screens the back layer takes the palette's soft
+        -- surface and the sheet's edge the accent; monochrome keeps the
+        -- original grays.
+        local t = theme()
+        bb:paintRect(x + 2 * o, y + 2 * o, s.w, s.h,
+            Theme.colorOr(t, t.soft_surface, Blitbuffer.COLOR_GRAY_9))
+        bb:paintBorder(x + 2 * o, y + 2 * o, s.w, s.h, math.max(1, Size.border.thin),
+            Theme.colorOr(t, t.accent, Blitbuffer.COLOR_GRAY_7))
         bb:paintRect(x + o, y + o, s.w, s.h, Blitbuffer.COLOR_WHITE)
         bb:paintBorder(x + o, y + o, s.w, s.h, math.max(1, Size.border.thin), Blitbuffer.COLOR_GRAY_7)
     else
@@ -354,25 +369,47 @@ end
 -- Badges
 ----------------------------------------------------------------------------
 
-local function pill(text, inverted)
+-- `kind` is "read" / "new" for the status badges: on colour screens the
+-- Read pill is tinted with the palette's read colour and the New pill is
+-- the palette's new colour on the soft surface tint. Monochrome keeps the
+-- exact v0.8 pills.
+local function pill(text, inverted, kind)
     local f = getFaces()
-    local t = TextWidget:new{
+    local fg = inverted and Blitbuffer.COLOR_WHITE or Blitbuffer.COLOR_BLACK
+    local bg = inverted and Blitbuffer.COLOR_GRAY_2 or Blitbuffer.COLOR_WHITE
+    local border = inverted and Blitbuffer.COLOR_GRAY_2 or Blitbuffer.COLOR_GRAY_5
+    local t = theme()
+    if t.color_enabled then
+        if kind == "read" then
+            bg = Theme.colorOr(t, t.read_badge, bg)
+            border = bg
+            fg = Blitbuffer.COLOR_WHITE
+        elseif kind == "new" then
+            bg = Theme.colorOr(t, t.soft_surface, bg)
+            border = Theme.colorOr(t, t.new_badge, border)
+            fg = Theme.colorOr(t, t.new_badge, fg)
+        elseif inverted then
+            bg = Theme.colorOr(t, t.accent, bg)
+            border = bg
+        end
+    end
+    local tw = TextWidget:new{
         text = text,
         face = f.badge,
         bold = true,
-        fgcolor = inverted and Blitbuffer.COLOR_WHITE or Blitbuffer.COLOR_BLACK,
-        bgcolor = inverted and Blitbuffer.COLOR_GRAY_2 or Blitbuffer.COLOR_WHITE,
+        fgcolor = fg,
+        bgcolor = bg,
     }
-    local h = t:getSize().h
+    local h = tw:getSize().h
     return FrameContainer:new{
         padding = 0,
         padding_left = Size.padding.default,
         padding_right = Size.padding.default,
         bordersize = Size.border.thin,
-        color = inverted and Blitbuffer.COLOR_GRAY_2 or Blitbuffer.COLOR_GRAY_5,
+        color = border,
         radius = math.floor(h / 2),
-        background = inverted and Blitbuffer.COLOR_GRAY_2 or Blitbuffer.COLOR_WHITE,
-        t,
+        background = bg,
+        tw,
     }
 end
 M.pill = pill
@@ -387,7 +424,7 @@ local function decorate(cover, w, h, book)
     local badge = Core.tileBadge(book)
     local p
     if badge then
-        p = pill(BADGE_TEXT[badge], badge == "read")
+        p = pill(BADGE_TEXT[badge], badge == "read", badge)
     end
     if p then
         p.overlap_offset = { w - p:getSize().w - m, m }
@@ -423,9 +460,14 @@ local function progressRow(book, w, group)
     }
     local gap = Size.padding.default
     local bar_w = math.max(barHeight() * 2, w - pct:getSize().w - gap)
+    local t = theme()
     return CenterContainer:new{
         dimen = Geom:new{ w = w, h = h },
-        HorizontalGroup:new{ align = "center", Bar:new{ width = bar_w, fraction = fraction }, HorizontalSpan:new{ width = gap }, pct },
+        HorizontalGroup:new{ align = "center",
+            Bar:new{ width = bar_w, fraction = fraction,
+                fill = Theme.colorOr(t, t.bar_fill, Blitbuffer.COLOR_GRAY_3),
+                track = Theme.colorOr(t, t.bar_track, Blitbuffer.COLOR_GRAY_D) },
+            HorizontalSpan:new{ width = gap }, pct },
     }
 end
 
@@ -687,8 +729,8 @@ end
 -- An in-progress book with a known time left adds that duration under the percent.
 local function rowStatus(book, w)
     local badge = Core.tileBadge(book)
-    if badge == "read" then return pill(_("Read"), true) end
-    if badge == "new" then return pill(_("New"), false) end
+    if badge == "read" then return pill(_("Read"), true, "read") end
+    if badge == "new" then return pill(_("New"), false, "new") end
     if badge == "hold" then return pill(_("on hold"), false) end
     if book.percent and book.status ~= "new" then
         local f = getFaces()
@@ -702,7 +744,10 @@ local function rowStatus(book, w)
         else
             table.insert(col, VerticalSpan:new{ width = Size.padding.default })
         end
-        table.insert(col, Bar:new{ width = w, fraction = book.percent })
+        local t = theme()
+        table.insert(col, Bar:new{ width = w, fraction = book.percent,
+            fill = Theme.colorOr(t, t.bar_fill, Blitbuffer.COLOR_GRAY_3),
+            track = Theme.colorOr(t, t.bar_track, Blitbuffer.COLOR_GRAY_D) })
         return col
     end
     return nil
@@ -955,6 +1000,12 @@ function Chip:init()
     local f = getFaces()
     local fg = self.selected and Blitbuffer.COLOR_WHITE or Blitbuffer.COLOR_BLACK
     local bg = self.selected and Blitbuffer.COLOR_GRAY_2 or Blitbuffer.COLOR_WHITE
+    local border = self.selected and Blitbuffer.COLOR_GRAY_2 or Blitbuffer.COLOR_GRAY_7
+    if self.selected then
+        local t = theme()
+        bg = Theme.colorOr(t, t.chip_fill, bg)
+        border = bg
+    end
     local hpad = Size.padding.large
     local text = TextWidget:new{ text = self.text, face = f.chip, bold = self.selected, fgcolor = fg, bgcolor = bg,
         max_width = self.width and (self.width - 2 * hpad) or self.max_text_w }
@@ -964,7 +1015,7 @@ function Chip:init()
     local frame = FrameContainer:new{
         padding = 0,
         bordersize = b,
-        color = self.selected and Blitbuffer.COLOR_GRAY_2 or Blitbuffer.COLOR_GRAY_7,
+        color = border,
         radius = math.floor(h / 2),
         background = bg,
         width = w,
@@ -1009,9 +1060,11 @@ M.Tab = Tab
 
 function Tab:init()
     local f = getFaces()
+    local t = theme()
+    local accent = Theme.colorOr(t, t.tab_accent, Blitbuffer.COLOR_BLACK)
     local text = TextWidget:new{
         text = self.text, face = f.tab, bold = self.selected,
-        fgcolor = self.selected and Blitbuffer.COLOR_BLACK or Blitbuffer.COLOR_GRAY_5,
+        fgcolor = self.selected and accent or Blitbuffer.COLOR_GRAY_5,
         max_width = self.width - 2 * Size.padding.default,
     }
     local mark_h = math.max(3, Screen:scaleBySize(2.5))
@@ -1020,7 +1073,7 @@ function Tab:init()
     self[1] = VerticalGroup:new{
         align = "center",
         CenterContainer:new{ dimen = Geom:new{ w = self.width, h = h - mark_h }, text },
-        self.selected and LineWidget:new{ background = Blitbuffer.COLOR_BLACK, dimen = Geom:new{ w = mark_w, h = mark_h } }
+        self.selected and LineWidget:new{ background = accent, dimen = Geom:new{ w = mark_w, h = mark_h } }
             or VerticalSpan:new{ width = mark_h },
     }
     self.dimen = Geom:new{ x = 0, y = 0, w = self.width, h = h }

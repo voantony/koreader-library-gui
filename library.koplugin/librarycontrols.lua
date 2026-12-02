@@ -12,6 +12,7 @@ local InputContainer = require("ui/widget/container/inputcontainer")
 local TextWidget = require("ui/widget/textwidget")
 local UIManager = require("ui/uimanager")
 local Core = require("librarycore")
+local Theme = require("librarytheme")
 local _ = require("gettext")
 local Screen = Device.screen
 
@@ -221,9 +222,15 @@ function Controls:paintSlider(bb, s, row)
     end
     local t = row.track
     local rr = math.floor(t.h / 2)
-    bb:paintRoundedRect(t.x, t.y, t.w, t.h, C.COLOR_GRAY_D, rr)
+    local tokens = Theme.current()
+    local track = Theme.colorOr(tokens, tokens.bar_track, C.COLOR_GRAY_D)
+    -- The Warmth slider fills warm amber on colour screens; the other
+    -- sliders take the accent. Monochrome keeps the original grays.
+    local fill_hex = s.id == "warmth" and tokens.warmth or tokens.accent
+    local fill = Theme.colorOr(tokens, fill_hex, C.COLOR_GRAY_2)
+    bb:paintRoundedRect(t.x, t.y, t.w, t.h, track, rr)
     local fw = math.floor(t.w * Core.sliderFraction(v, s.min, s.max))
-    if fw > 0 then bb:paintRoundedRect(t.x, t.y, math.max(fw, t.h), t.h, C.COLOR_GRAY_2, rr) end
+    if fw > 0 then bb:paintRoundedRect(t.x, t.y, math.max(fw, t.h), t.h, fill, rr) end
     local steps = s.max - s.min
     if steps > 1 and steps <= 40 then
         for i = 1, steps - 1 do
@@ -235,13 +242,14 @@ function Controls:paintSlider(bb, s, row)
     end
     local cy = t.y + rr
     bb:paintCircle(t.x + fw, cy, row.knob_r, C.COLOR_WHITE)
-    bb:paintCircle(t.x + fw, cy, row.knob_r, C.COLOR_GRAY_2, math.max(3, math.floor(5 * L.u)))
+    bb:paintCircle(t.x + fw, cy, row.knob_r, fill, math.max(3, math.floor(5 * L.u)))
 end
 
 function Controls:paintToggle(bb, t, pos)
     local on = t.on()
     local glyph = type(t.glyph) == "function" and t.glyph(on) or t.glyph
-    local bg = on and C.COLOR_GRAY_2 or C.COLOR_GRAY_E
+    local tokens = Theme.current()
+    local bg = on and Theme.colorOr(tokens, tokens.toggle_on, C.COLOR_GRAY_2) or C.COLOR_GRAY_E
     bb:paintCircle(pos.cx, pos.cy, pos.r, bg)
     if not on then bb:paintCircle(pos.cx, pos.cy, pos.r, C.COLOR_GRAY_7, math.max(2, math.floor(3 * self.L.u))) end
     if t.icon then

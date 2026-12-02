@@ -79,14 +79,32 @@ function M.key(book)
         math.floor(tonumber(book.modification) or 0), math.floor(tonumber(book.size) or 0))
 end
 
+-- Vivid-boost profiles version the thumbnail cache key, so a boosted
+-- thumbnail never collides with (or corrupts) an unboosted one, and
+-- switching profiles extracts fresh thumbnails instead of reusing them.
+M.PROFILE_SUFFIX = { subtle = "-v1", vivid = "-v2" }
+
+--- The suffix a vivid profile adds to a cache key ("" for off / nil).
+function M.profileSuffix(profile)
+    return M.PROFILE_SUFFIX[profile] or ""
+end
+
+--- Cache key of a book under a vivid profile: M.key(book) plus the
+-- profile's suffix. With no profile (or "off") this is exactly M.key(book).
+function M.keyFor(book, profile)
+    return M.key(book) .. M.profileSuffix(profile)
+end
+
 --- The hash part of a key or file name.
 function M.hashOf(name)
     return name:match("^(%x+)%-")
 end
 
---- Split "<hash>-<mtime>-<size>.<ext>" into key and extension.
+--- Split "<hash>-<mtime>-<size>[-v<profile>].<ext>" into key and extension.
 function M.parseName(name)
-    local key, ext = name:match("^(%x+%-%d+%-%d+)%.(%a+)$")
+    local key, ext = name:match("^(%x+%-%d+%-%d+%-v%d+)%.(%a+)$")
+    if key then return key, ext end
+    key, ext = name:match("^(%x+%-%d+%-%d+)%.(%a+)$")
     return key, ext
 end
 
@@ -121,20 +139,61 @@ function M.fitDown(w, h, max_w, max_h)
 end
 
 ----------------------------------------------------------------------------
+-- Adaptive cover accent
+----------------------------------------------------------------------------
+
+local accent_memo = {}
+
+--- Forget every memoised accent (e.g. after the cover cache is cleared).
+function M.clearAccentCache() accent_memo = {} end
+
+--- The dominant accent colour (a "#RRGGBB" string) of a cover blitbuffer,
+-- memoised under `key` (a cache key or path; nil disables the memo).
+-- Samples a coarse grid of pixels and lets librarytheme pick a colour
+-- with e-ink contrast; a B&W cover falls back to the theme accent.
+-- Returns nil when the buffer cannot be sampled at all.
+function M.sampleAccent(bb, key)
+    if key and accent_memo[key] then return accent_memo[key] end
+    if not bb then return nil end
+    local ok_t, Theme = pcall(require, "librarytheme")
+    if not ok_t or type(Theme) ~= "table" then return nil end
+    local ok_w, w = pcall(function() return bb:getWidth() end)
+    local ok_h, h = pcall(function() return bb:getHeight() end)
+    if not ok_w or not ok_h or not tonumber(w) or not tonumber(h) or w < 1 or h < 1 then
+        return nil
+    end
+    local step = math.max(1, math.floor(math.min(w, h) / 16))
+    local samples = {}
+    for y = 0, math.floor(h) - 1, step do
+        for x = 0, math.floor(w) - 1, step do
+            local r, g, b = Theme.pixelRGB(bb, x, y)
+            if r then samples[#samples + 1] = { r, g, b } end
+        end
+    end
+    if #samples == 0 then return nil end
+    local fallback = Theme.DEFAULT_ACCENT
+    local ok_c, current = pcall(Theme.current)
+    if ok_c and type(current) == "table" and current.accent then fallback = current.accent end
+    local accent = Theme.dominantAccent(samples, fallback)
+    if key then accent_memo[key] = accent end
+    return accent
+end
+
+----------------------------------------------------------------------------
 -- Queue order
 ----------------------------------------------------------------------------
 
 --- Work order: `first` (visible books, in screen order), then `rest`, each
 -- book once, skipping those `done(book)` says are finished.
 -- Returns { { key=, path= } }.
-function M.order(first, rest, done)
+function M.order(first, rest, done, profile)
     local out, seen = {}, {}
     local function add(list)
         for _, book in ipairs(list or {}) do
             if book and book.path and not seen[book.path] then
                 seen[book.path] = true
                 if not (done and done(book)) then
-                    out[#out + 1] = { key = M.key(book), path = book.path }
+                    out[#out + 1] = { key = M.keyFor(book, profile), path = book.path }
                 end
             end
         end
@@ -174,11 +233,17 @@ end
 local Store = {}
 Store.__index = Store
 
-function M.newStore(dir, fs)
-    return setmetatable({ dir = dir, fs = fs, files = {}, scanned = false }, Store)
+--- A store is profile-aware through its optional `profile` field (a vivid
+-- profile name, or nil for the plain v0.8 keys): set it at construction or
+-- assign `store.profile` later; state/refresh then use profile keys.
+function M.newStore(dir, fs, profile)
+    return setmetatable({ dir = dir, fs = fs, files = {}, scanned = false, profile = profile }, Store)
 end
 
 function Store:path(name) return self.dir .. "/" .. name end
+
+--- This store's cache key for a book (profile-versioned when set).
+function Store:key(book) return M.keyFor(book, self.profile) end
 
 --- Read the folder listing once; later lookups are table hits.
 function Store:scan()
@@ -194,7 +259,7 @@ end
 --- "cover", path | "none" | nil (not extracted yet).
 function Store:state(book)
     if not self.scanned then self:scan() end
-    local key = M.key(book)
+    local key = self:key(book)
     if self.files[key .. ".jpg"] then return "cover", self:path(key .. ".jpg") end
     if self.files[key .. ".none"] then return "none" end
     return nil
@@ -202,7 +267,7 @@ end
 
 --- Look on disk again for one book (after the subprocess may have written it).
 function Store:refresh(book)
-    local key = M.key(book)
+    local key = self:key(book)
     for _, ext in ipairs({ "jpg", "none" }) do
         local name = key .. "." .. ext
         self.files[name] = self.fs.exists(self:path(name)) or nil
@@ -353,12 +418,35 @@ end
 
 local store
 --- The shared Store for <cache dir>/library_covers.
+-- The store's vivid profile follows the current theme settings, so the
+-- thumbnails the views look up are the ones the background job writes.
 function M.getStore()
     if not store then
         local DataStorage = require("datastorage")
         store = M.newStore(DataStorage:getDataDir() .. "/cache/library_covers", M.realFS())
     end
+    local ok, Theme = pcall(require, "librarytheme")
+    if ok and type(Theme) == "table" and Theme.current then
+        local ok_c, current = pcall(Theme.current)
+        if ok_c and type(current) == "table" then
+            local profile = current.cover_vivid
+            store.profile = (profile == "subtle" or profile == "vivid") and profile or nil
+        end
+    end
     return store
+end
+
+--- The vivid profile the background job should extract with right now
+-- ("off" when colour is unavailable or the boost is turned off).
+function M.activeProfile()
+    local ok, Theme = pcall(require, "librarytheme")
+    if ok and type(Theme) == "table" and Theme.current then
+        local ok_c, current = pcall(Theme.current)
+        if ok_c and type(current) == "table" and current.cover_vivid then
+            return current.cover_vivid
+        end
+    end
+    return "off"
 end
 
 --- Thumbnail box for this screen.
@@ -415,6 +503,19 @@ local function task()
             return (BookInfo:getCoverImage(nil, path))
         end,
         save = function(bb, tmp)
+            -- Kaleido vivid boost, colour buffers only: gently lift the
+            -- saturation/contrast of the thumbnail before it is scaled
+            -- and written. B&W buffers and the "off" profile are untouched.
+            local profile = M.activeProfile()
+            if profile ~= "off" then
+                local ok_c, is_color = pcall(function() return bb:isColor() end)
+                if ok_c and is_color then
+                    local ok_t, Theme = pcall(require, "librarytheme")
+                    if ok_t and type(Theme) == "table" and Theme.boostBlitBuffer then
+                        pcall(Theme.boostBlitBuffer, bb, profile)
+                    end
+                end
+            end
             local w, h = M.fitDown(bb:getWidth(), bb:getHeight(), box_w, box_h)
             if w ~= bb:getWidth() or h ~= bb:getHeight() then
                 bb = RenderImage:scaleBlitBuffer(bb, w, h, true)

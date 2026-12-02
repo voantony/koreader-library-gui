@@ -27,6 +27,7 @@ local Core = require("librarycore")
 local Stats = require("librarystats")
 local Tiles = require("librarytile")
 local Covers = require("librarycovers")
+local Theme = require("librarytheme")
 local _ = require("gettext")
 local Screen = Device.screen
 
@@ -55,6 +56,14 @@ end
 local function mist()
     return Blitbuffer.COLOR_GRAY_9 or Blitbuffer.COLOR_GRAY_5 or Blitbuffer.COLOR_BLACK
 end
+
+-- Theme tokens for this page. On monochrome every helper below falls back
+-- to ink()/grey()/mist(), so the B&W page is pixel-for-pixel the old one.
+local function theme()
+    return Theme.current()
+end
+
+
 
 local function dateLine()
     local text = os.date("%A · %d %B")
@@ -89,14 +98,18 @@ end
 -- are a light outline, and today is an arc when a daily goal is on.
 local function paintRing(bb, cx, cy, r, kind, frac)
     if r < 4 then r = 4 end
+    local t = theme()
     if kind == "read" then
-        bb:paintCircle(cx, cy, r, ink(), math.max(2, math.floor(r * 0.12)))
-        bb:paintCircle(cx, cy, math.floor(r * 0.62), grey(), math.max(2, math.floor(r * 0.12)))
-        bb:paintCircle(cx, cy, math.max(2, math.floor(r * 0.22)), ink())
+        -- Colour-coded concentric rings on colour screens: accent outer,
+        -- secondary mid, ring3 centre. Monochrome: ink / grey / ink.
+        bb:paintCircle(cx, cy, r, Theme.colorOr(t, t.ring_outer, ink()), math.max(2, math.floor(r * 0.12)))
+        bb:paintCircle(cx, cy, math.floor(r * 0.62), Theme.colorOr(t, t.ring_mid, grey()), math.max(2, math.floor(r * 0.12)))
+        bb:paintCircle(cx, cy, math.max(2, math.floor(r * 0.22)), Theme.colorOr(t, t.ring_inner, ink()))
         return
     end
     bb:paintCircle(cx, cy, r, mist(), 2)
     if kind ~= "arc" then return end
+    local arc = Theme.colorOr(t, t.ring_arc, ink())
     frac = tonumber(frac) or 0
     if frac < 0 then frac = 0 end
     if frac > 1 then frac = 1 end
@@ -115,7 +128,7 @@ local function paintRing(bb, cx, cy, r, kind, frac)
             for oy = -half, half do
                 for ox = -half, half do
                     if ox * ox + oy * oy <= half * half + half then
-                        bb:setPixelClamped(math.floor(px + ox + 0.5), math.floor(py + oy + 0.5), ink())
+                        bb:setPixelClamped(math.floor(px + ox + 0.5), math.floor(py + oy + 0.5), arc)
                     end
                 end
             end
@@ -128,7 +141,7 @@ local function paintRing(bb, cx, cy, r, kind, frac)
         bb:paintCircle(
             math.floor(cx + math.cos(a) * mid_r + 0.5),
             math.floor(cy + math.sin(a) * mid_r + 0.5),
-            dot, ink())
+            dot, arc)
     end
 end
 
@@ -289,7 +302,8 @@ function MonthGrid:paintTo(bb, x, y)
         local dy = top + row * (cell + 8)
         if type(info) == "table" and not info.blank then
             if info.read then
-                bb:paintRect(dx, dy, cell, cell, grey())
+                local t = theme()
+                bb:paintRect(dx, dy, cell, cell, Theme.colorOr(t, t.accent, grey()))
             else
                 bb:paintRect(dx, dy, cell, 1, grey())
                 bb:paintRect(dx, dy + cell - 1, cell, 1, grey())
@@ -306,7 +320,9 @@ function MonthGrid:paintTo(bb, x, y)
     end
 end
 
-local Bar = Widget:extend{ width = 0, height = 6, fraction = 0 }
+-- fill_color / track_color are optional Blitbuffer colours (theme accent,
+-- adaptive cover accent); nil keeps the original grey track / ink fill.
+local Bar = Widget:extend{ width = 0, height = 6, fraction = 0, fill_color = nil, track_color = nil }
 
 function Bar:init()
     self.dimen = Geom:new{ w = self.width or 0, h = self.height or 6 }
@@ -320,7 +336,7 @@ function Bar:paintTo(bb, x, y)
     if bb == nil or type(bb.paintRect) ~= "function" then return end
     local w, h = self.dimen.w, self.dimen.h
     if w < 1 or h < 1 then return end
-    bb:paintRect(x, y, w, h, grey())
+    bb:paintRect(x, y, w, h, self.track_color or grey())
     local frac = tonumber(self.fraction) or 0
     if frac < 0 then frac = 0 end
     if frac > 1 then frac = 1 end
@@ -328,7 +344,7 @@ function Bar:paintTo(bb, x, y)
     local fill = math.floor(w * frac)
     if fill < 2 then fill = 2 end
     if fill > w then fill = w end
-    bb:paintRect(x, y, fill, h, ink())
+    bb:paintRect(x, y, fill, h, self.fill_color or ink())
 end
 
 local Hit = InputContainer:extend{}
@@ -568,6 +584,25 @@ function ReadingLog:coverBox(book, w, h)
     return self:emptyCover(w, h)
 end
 
+--- The adaptive accent colour of a book's cover (sampled from the cover
+-- itself), as a Blitbuffer colour, or nil on monochrome / no cover yet.
+-- Used for the "Currently reading" hero progress bar.
+function ReadingLog:coverAccent(book, w, h)
+    local t = theme()
+    if not t.color_enabled or not self._covers_ready then return nil end
+    local bb = Tiles.getCover(self.cover_cache, self.covers, book, w, h)
+    if not bb then return nil end
+    local hex = Covers.sampleAccent(bb, book.path)
+    if not hex then return nil end
+    return Theme.color(hex)
+end
+
+--- Themed bar colours for a plain (non-hero) progress bar.
+function ReadingLog:barColors()
+    local t = theme()
+    return Theme.colorOr(t, t.bar_fill, nil), Theme.colorOr(t, t.bar_track, nil)
+end
+
 function ReadingLog:forecastCaption(book)
     if type(book) ~= "table" then return nil end
     local record = self:bookRecord(book)
@@ -704,6 +739,7 @@ function ReadingLog:buildCoverRow(books, sizes)
     end
     local used = n * slot + math.max(0, n - 1) * gap
     local lead = math.max(0, math.floor((self._m.inner - used) / 2))
+    local bar_fill, bar_track = self:barColors()
     local row = HorizontalGroup:new{ align = "top" }
     if lead > 0 then table.insert(row, HorizontalSpan:new{ width = lead }) end
     for i = 1, n do
@@ -715,7 +751,8 @@ function ReadingLog:buildCoverRow(books, sizes)
             align = "center",
             cover,
             VerticalSpan:new{ width = 8 },
-            Bar:new{ width = slot, height = 4, fraction = tonumber(book.percent) or 0 },
+            Bar:new{ width = slot, height = 4, fraction = tonumber(book.percent) or 0,
+                fill_color = bar_fill, track_color = bar_track },
             VerticalSpan:new{ width = 4 },
             muted(string.format("%d%% Read", pct), self._m.narrow and 12 or 14),
         }
@@ -753,7 +790,9 @@ function ReadingLog:featuredCard(book, sizes)
         })
     end
     table.insert(text, VerticalSpan:new{ width = 14 })
-    table.insert(text, Bar:new{ width = text_w, height = 4, fraction = tonumber(book.percent) or 0 })
+    local hero_fill, hero_track = self:barColors()
+    table.insert(text, Bar:new{ width = text_w, height = 4, fraction = tonumber(book.percent) or 0,
+        fill_color = self:coverAccent(book, cw, ch) or hero_fill, track_color = hero_track })
     table.insert(text, VerticalSpan:new{ width = 6 })
     local pct_w = muted(string.format("%d%% Read", pct), m.narrow and 13 or 15)
     local done = self:doneByLine(book)
@@ -834,7 +873,9 @@ function ReadingLog:buildCard(books, sizes)
         table.insert(text, muted(days_line, 14))
     end
     table.insert(text, VerticalSpan:new{ width = 12 })
-    table.insert(text, Bar:new{ width = text_w, height = 5, fraction = tonumber(book.percent) or 0 })
+    local hero_fill, hero_track = self:barColors()
+    table.insert(text, Bar:new{ width = text_w, height = 5, fraction = tonumber(book.percent) or 0,
+        fill_color = self:coverAccent(book, cw, ch) or hero_fill, track_color = hero_track })
     table.insert(text, VerticalSpan:new{ width = 6 })
     local pct_w = body(pct .. "%", 16, true)
     if left_secs then
@@ -925,7 +966,8 @@ function ReadingLog:goalRow(inner_w)
             align = "center",
             ylbl,
             HorizontalSpan:new{ width = 12 },
-            Bar:new{ width = rail_w, height = m.narrow and 10 or 12, fraction = frac },
+            Bar:new{ width = rail_w, height = m.narrow and 10 or 12, fraction = frac,
+                fill_color = select(1, self:barColors()), track_color = select(2, self:barColors()) },
             HorizontalSpan:new{ width = 12 },
             plbl,
             HorizontalSpan:new{ width = 10 },
@@ -1240,14 +1282,16 @@ function Segmented:paintTo(bb, x, y)
     end
     local sx = x + (selected - 1) * base
     local sw = segW(selected)
+    local t = theme()
+    local sel = Theme.colorOr(t, t.accent, ink())
     if selected == 1 and bb.paintRoundedRect then
-        bb:paintRoundedRect(x, y, sw, h, ink(), radius)
-        bb:paintRect(x + math.floor(sw * 0.5), y, sw - math.floor(sw * 0.5), h, ink())
+        bb:paintRoundedRect(x, y, sw, h, sel, radius)
+        bb:paintRect(x + math.floor(sw * 0.5), y, sw - math.floor(sw * 0.5), h, sel)
     elseif selected == nseg and bb.paintRoundedRect then
-        bb:paintRoundedRect(sx, y, sw, h, ink(), radius)
-        bb:paintRect(sx, y, math.ceil(sw * 0.5), h, ink())
+        bb:paintRoundedRect(sx, y, sw, h, sel, radius)
+        bb:paintRect(sx, y, math.ceil(sw * 0.5), h, sel)
     else
-        bb:paintRect(sx, y, sw, h, ink())
+        bb:paintRect(sx, y, sw, h, sel)
     end
     local border = 2
     -- A divider runs the full inner height between two unselected
@@ -1528,7 +1572,7 @@ function ReadingLog:scheduleCovers()
     local store = self.covers and self.covers.store
     local items = Covers.order(missing, nil, function(book)
         return store and store.state and store:state(book) ~= nil
-    end)
+    end, store and store.profile)
     if #items == 0 then return end
     UIManager:nextTick(function()
         if self._closed then return end
