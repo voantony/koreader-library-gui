@@ -150,4 +150,51 @@ describe("sleep screen studio modes", function()
         eq(Sleep.pngPath("/data/cache/"), "/data/cache/library_sleep.png")
         eq(Sleep.pngPath(nil), nil)
     end)
+
+    it("cover_progress sets bottom message position and restores previous value on off", function()
+        local t, gs = store{
+            screensaver_type = "disable",
+            screensaver_message_position = "middle",
+        }
+        Sleep.applyMode(gs, "cover_progress", { message = "Dune — 25%" })
+        eq(t.screensaver_message_position, "bottom")
+        Sleep.applyMode(gs, "off")
+        eq(t.screensaver_message_position, "middle")
+
+        local t2, gs2 = store{ screensaver_type = "disable" }
+        Sleep.applyMode(gs2, "cover_progress", { message = "Dune — 25%" })
+        eq(t2.screensaver_message_position, "bottom")
+        Sleep.applyMode(gs2, "off")
+        eq(t2.screensaver_message_position, nil)
+    end)
+
+    it("refreshProgressMessage updates cover_progress pill without touching snapshot", function()
+        local t, gs = store{ screensaver_type = "random_image", screensaver_message = "orig" }
+        local snap = Sleep.applyMode(gs, "cover_progress", { message = "Dune — 10%" })
+        eq(Sleep.refreshProgressMessage(gs, { title = "Dune", percent = 0.65, time_left = 3600 }), true)
+        eq(t.screensaver_message, "Dune — 65% · about 60 min left")
+        eq(t.screensaver_message_position, "bottom")
+        eq(t[Sleep.SNAPSHOT_KEY], snap)
+
+        Sleep.applyMode(gs, "cover")
+        eq(Sleep.refreshProgressMessage(gs, { title = "Dune", percent = 0.7 }), false)
+    end)
+
+    it("applyMode off disables KOReader-enabled cover sleep even without a snapshot", function()
+        local t, gs = store{ screensaver_type = "cover" }
+        Sleep.applyMode(gs, "off")
+        eq(t.screensaver_type, "disable")
+        eq(Sleep.currentMode(gs, PNG), "off")
+    end)
+
+    it("findBookForPath resolves by_path, books list, open_path, and file_key", function()
+        local b1 = { path = "/mnt/us/books/dune.epub", title = "Dune", percent = 0.42 }
+        local b2 = { path = "/mnt/base-us/books/emma.epub", open_path = "/mnt/us/books/emma.epub", title = "Emma" }
+        local by_path = { [b1.path] = b1 }
+        eq(Sleep.findBookForPath({ b1, b2 }, by_path, "/mnt/us/books/dune.epub"), b1)
+        eq(Sleep.findBookForPath({ b1, b2 }, {}, "/mnt/us/books/emma.epub"), b2)
+        local key = function(p) return p:gsub("^/mnt/base%-us/", "/mnt/us/"):lower() end
+        eq(Sleep.findBookForPath({ b1, b2 }, {}, "/mnt/base-us/books/DUNE.EPUB", key), b1)
+        eq(Sleep.findBookForPath({ b1, b2 }, {}, "/missing.epub", key), nil)
+    end)
 end)

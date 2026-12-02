@@ -47,6 +47,7 @@ Sleep.KEYS = {
     "screensaver_stretch_images",
     "screensaver_show_message",
     "screensaver_message",
+    "screensaver_message_position",
     "screensaver_document_cover",
 }
 
@@ -202,6 +203,10 @@ function Sleep.applyMode(gs, mode, opts)
         if prev then
             Sleep.restore(gs, prev)
             gs.del(Sleep.SNAPSHOT_KEY)
+        elseif Sleep.currentMode(gs, opts.image_path) ~= "off" then
+            -- Cover sleep chosen in KOReader's own menus (no Library snapshot):
+            -- turn it off to KOReader's default, matching Core.sleepCoverDisable.
+            gs.save("screensaver_type", "disable")
         end
         return nil
     end
@@ -219,6 +224,7 @@ function Sleep.applyMode(gs, mode, opts)
     end
     if mode == "cover_progress" then
         gs.save("screensaver_show_message", true)
+        gs.save("screensaver_message_position", "bottom")
         gs.save("screensaver_message", opts.message or "Reading in progress")
     else
         gs.save("screensaver_show_message", false)
@@ -229,6 +235,36 @@ function Sleep.applyMode(gs, mode, opts)
         gs.save("screensaver_stretch_images", true)
     end
     return prev
+end
+
+--- Refresh the cover_progress bottom pill right before suspend without
+-- touching the stored snapshot. No-op when another sleep mode is active.
+function Sleep.refreshProgressMessage(gs, book, fallback)
+    if Sleep.currentMode(gs) ~= "cover_progress" then return false end
+    local msg = Sleep.progressMessage(book) or fallback or "Reading in progress"
+    gs.save("screensaver_message", msg)
+    gs.save("screensaver_message_position", "bottom")
+    return true
+end
+
+--- Match `last_path` against an index's `by_path` map or `books` list
+-- (checking path, open_path, and optional `file_key` normalizer).
+function Sleep.findBookForPath(books, by_path, last_path, file_key)
+    if type(last_path) ~= "string" or last_path == "" then return nil end
+    if type(by_path) == "table" and by_path[last_path] then
+        return by_path[last_path]
+    end
+    if type(books) ~= "table" then return nil end
+    local want_key = type(file_key) == "function" and file_key(last_path) or nil
+    for _, b in ipairs(books) do
+        if type(b) == "table" then
+            if b.path == last_path or b.open_path == last_path then return b end
+            if want_key and type(b.path) == "string" and file_key(b.path) == want_key then
+                return b
+            end
+        end
+    end
+    return nil
 end
 
 --- Off via applyMode, for call sites that think in toggles. The old
@@ -260,8 +296,8 @@ end
 
 --- Render the stats card PNG at `path`: white page, the book's cover on
 -- top (when `cover_bb` is given), then Sleep.statsCardLines in a large
--- face so the card stays crisp on a 300 dpi screen. Returns true on
--- success. Only called from the glue (onSuspend) inside KOReader.
+-- face so the card stays crisp on a 300 dpi screen. Does not free
+-- `cover_bb`; caller owns it. Returns true on success.
 function Sleep.renderStatsCard(path, lines, cover_bb, screen_w, screen_h)
     local ok, err = pcall(function()
         local Blitbuffer = require("ffi/blitbuffer")
@@ -277,13 +313,16 @@ function Sleep.renderStatsCard(path, lines, cover_bb, screen_w, screen_h)
             local cw, ch = cover_bb:getWidth(), cover_bb:getHeight()
             local max_h = math.floor(h * 0.52)
             local scale = math.min(w * 0.72 / cw, max_h / ch)
+            local src, scaled = cover_bb, nil
             if scale < 1 then
                 local RenderImage = require("ui/renderimage")
-                cover_bb = RenderImage:scaleBlitBuffer(cover_bb,
-                    math.max(1, math.floor(cw * scale)), math.max(1, math.floor(ch * scale)), true)
-                cw, ch = cover_bb:getWidth(), cover_bb:getHeight()
+                scaled = RenderImage:scaleBlitBuffer(cover_bb,
+                    math.max(1, math.floor(cw * scale)), math.max(1, math.floor(ch * scale)), false)
+                src = scaled
+                cw, ch = src:getWidth(), src:getHeight()
             end
-            bb:blitFrom(cover_bb, math.floor((w - cw) / 2), y, 0, 0, cw, ch)
+            bb:blitFrom(src, math.floor((w - cw) / 2), y, 0, 0, cw, ch)
+            if scaled then scaled:free() end
             y = y + ch + math.floor(h * 0.05)
         end
         local face = Font:getFace("cfont", math.max(28, math.floor(w / 22)))

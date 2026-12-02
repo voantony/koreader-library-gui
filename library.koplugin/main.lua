@@ -2878,17 +2878,40 @@ function Library:setSleepMode(mode)
         "type:", G_reader_settings:readSetting("screensaver_type"))
 end
 
---- The book the sleep screen is about: the last opened file, matched
--- against the index when there is one.
+--- The book the sleep screen is about: the open book (with live percent)
+-- or the last opened file matched against the index.
 function Library:sleepCurrentBook()
-    local last = G_reader_settings:readSetting("lastfile")
-    if shared.index and shared.index.all_books and last then
-        for _, b in ipairs(shared.index.all_books) do
-            if b.path == last then return b end
+    local Sleep = require("librarysleep")
+    local book
+    if self.ui and self.ui.document and type(self.ui.document.file) == "string" then
+        book = self:currentBook()
+        local ds = self.ui.doc_settings
+        local live_pct = ds and tonumber(ds:readSetting("percent_finished"))
+        if book and live_pct then
+            local copy = {}
+            for k, v in pairs(book) do copy[k] = v end
+            copy.percent = live_pct
+            return copy
         end
+        if book then return book end
     end
-    if last then return { path = last, title = last:match("([^/]+)$") } end
-    return nil
+    local last = G_reader_settings:readSetting("lastfile")
+    if type(last) ~= "string" or last == "" then return nil end
+    local index = shared.index
+    if not index then
+        local ok, idx = pcall(self.ensureIndex, self)
+        if ok then index = idx end
+    end
+    if index then
+        book = Sleep.findBookForPath(index.books, index.by_path, last, Core.fileKey)
+        if not book and index.recordFor then
+            local ok, rec = pcall(index.recordFor, index, last)
+            if ok and rec then book = rec end
+        end
+        if book then return book end
+    end
+    local name = last:match("([^/]+)$") or last
+    return { path = last, name = name, title = Core.stem(name) }
 end
 
 --- Render <cache>/library_sleep.png for stats_card mode: current cover
@@ -2908,18 +2931,27 @@ function Library:renderSleepStatsCard()
         local okc, Covers = pcall(require, "librarycovers")
         if okc and Covers.getStore then
             local store = Covers.getStore()
+            if not store.scanned and store.scan then store:scan() end
             local state, file = store:state(book)
             if state == "cover" and file then cover_bb = Covers.loadThumb(file) end
         end
     end
-    return Sleep.renderStatsCard(path, Sleep.statsCardLines(summary, book), cover_bb)
+    local rendered = Sleep.renderStatsCard(path, Sleep.statsCardLines(summary, book), cover_bb)
+    if cover_bb and cover_bb.free then cover_bb:free() end
+    return rendered
 end
 
---- Suspend is when the stats card must be fresh: re-render it just
--- before KOReader puts the sleep screen up.
+--- Suspend is when the sleep screen must be fresh: re-render stats_card
+-- or refresh the cover_progress bottom pill right before KOReader sleeps.
 function Library:onSuspend()
-    if self:sleepMode() == "stats_card" then
+    local mode = self:sleepMode()
+    if mode == "stats_card" then
         pcall(function() self:renderSleepStatsCard() end)
+    elseif mode == "cover_progress" then
+        pcall(function()
+            local Sleep = require("librarysleep")
+            Sleep.refreshProgressMessage(readerSettings(), self:sleepCurrentBook(), _("Reading in progress"))
+        end)
     end
 end
 
