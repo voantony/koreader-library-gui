@@ -87,6 +87,8 @@ local DEFAULTS = {
     -- view_memory: { [key] = { view =, sort =, filter =, t = } }, see Core.viewKey
     -- sleep_cover_prev: KOReader's sleep screen settings from before
     -- "Sleep screen: cover of last book" was turned on (restored when turned off)
+    -- sleep_mode: Sleep Screen Studio mode (librarysleep.lua): nil (legacy
+    -- cover toggle) | "off" | "cover" | "cover_progress" | "stats_card"
 }
 
 local SORT_NAMES = {
@@ -2831,32 +2833,149 @@ local function readerSettings()
 end
 
 function Library:sleepCoverIsOn()
-    return Core.sleepCoverOn(readerSettings())
+    local Sleep = require("librarysleep")
+    return Sleep.currentMode(readerSettings(), self:sleepPngPath()) ~= "off"
 end
 
---- Turn "Sleep screen: cover of last book" on or off (menu and Controls panel).
-function Library:toggleSleepCover()
-    local gs = readerSettings()
-    if Core.sleepCoverOn(gs) then
-        Core.sleepCoverDisable(gs, self.settings.sleep_cover_prev)
-        self.settings.sleep_cover_prev = nil
-    else
-        self.settings.sleep_cover_prev = Core.sleepCoverEnable(gs)
+--- Path of the Sleep Screen Studio stats card: <cache>/library_sleep.png.
+function Library:sleepPngPath()
+    local ok, dir = pcall(DataStorage.getDataDir, DataStorage)
+    if not ok or not dir then return nil end
+    return require("librarysleep").pngPath(dir .. "/cache")
+end
+
+--- The Sleep screen mode in force: the saved choice wins; a library from
+-- before Sleep Screen Studio only knows the old cover toggle.
+function Library:sleepMode()
+    if self.settings.sleep_mode ~= nil then
+        return require("librarysleep").normalizeMode(self.settings.sleep_mode)
     end
-    self:saveSettings()
-    logger.info("Library: sleep screen", G_reader_settings:readSetting("screensaver_type"),
-        "hide in file browser:", G_reader_settings:readSetting("screensaver_hide_cover_in_filemanager"))
+    local Sleep = require("librarysleep")
+    local live = Sleep.currentMode(readerSettings(), self:sleepPngPath())
+    if live ~= "off" then return live end
+    return Sleep.modeFromSettings(self.settings)
 end
 
---- ☰ → Library → Sleep screen: cover of last book. A shortcut to KOReader's
--- own "Show book cover on sleep screen", which also covers the file browser
--- and the Library; turning it off restores the previous sleep screen.
+--- Set the Sleep screen mode (Sleep Screen Studio, librarysleep.lua).
+-- The first non-Off choice snapshots every screensaver_* key it touches;
+-- Off restores that snapshot exactly. sleep_cover_prev mirrors the
+-- snapshot for settings written by v0.8.1 and older.
+function Library:setSleepMode(mode)
+    local Sleep = require("librarysleep")
+    mode = Sleep.normalizeMode(mode)
+    local gs = readerSettings()
+    local opts = { image_path = self:sleepPngPath() }
+    if mode == "cover_progress" then
+        local book = self:sleepCurrentBook()
+        opts.message = Sleep.progressMessage(book) or _("Reading in progress")
+    end
+    local prev = Sleep.applyMode(gs, mode, opts)
+    self.settings.sleep_mode = mode
+    self.settings.sleep_cover_prev = prev
+    self:saveSettings()
+    if mode == "stats_card" then self:renderSleepStatsCard() end
+    logger.info("Library: sleep screen mode", mode,
+        "type:", G_reader_settings:readSetting("screensaver_type"))
+end
+
+--- The book the sleep screen is about: the last opened file, matched
+-- against the index when there is one.
+function Library:sleepCurrentBook()
+    local last = G_reader_settings:readSetting("lastfile")
+    if shared.index and shared.index.all_books and last then
+        for _, b in ipairs(shared.index.all_books) do
+            if b.path == last then return b end
+        end
+    end
+    if last then return { path = last, title = last:match("([^/]+)$") } end
+    return nil
+end
+
+--- Render <cache>/library_sleep.png for stats_card mode: current cover
+-- plus this week's reading time/pages and the streak (librarystats.lua).
+function Library:renderSleepStatsCard()
+    local Sleep = require("librarysleep")
+    local path = self:sleepPngPath()
+    if not path then return false end
+    local Stats = require("librarystats")
+    local summary
+    local ok, loaded = pcall(Stats.loadPath,
+        Stats.dbPath(DataStorage:getSettingsDir()), os.time(), Stats.weekStart(nil))
+    if ok and type(loaded) == "table" then summary = loaded end
+    local book = self:sleepCurrentBook()
+    local cover_bb
+    if book and book.path then
+        local okc, Covers = pcall(require, "librarycovers")
+        if okc and Covers.getStore then
+            local store = Covers.getStore()
+            local state, file = store:state(book)
+            if state == "cover" and file then cover_bb = Covers.loadThumb(file) end
+        end
+    end
+    return Sleep.renderStatsCard(path, Sleep.statsCardLines(summary, book), cover_bb)
+end
+
+--- Suspend is when the stats card must be fresh: re-render it just
+-- before KOReader puts the sleep screen up.
+function Library:onSuspend()
+    if self:sleepMode() == "stats_card" then
+        pcall(function() self:renderSleepStatsCard() end)
+    end
+end
+
+--- Turn the sleep screen on (cover) or off (menu and Controls panel).
+-- v0.8.1 behaviour, now routed through the Sleep Screen Studio modes:
+-- on is "cover", off restores the snapshot taken when it was turned on.
+function Library:toggleSleepCover()
+    if self:sleepCoverIsOn() then
+        self:setSleepMode("off")
+    else
+        self:setSleepMode("cover")
+    end
+end
+
+--- Show the mode menu outside the ☰ menu too (Controls panel long-press
+-- on the Cover sleep toggle).
+function Library:showSleepModeMenu(view)
+    local Sleep = require("librarysleep")
+    local dialog
+    local function close() if dialog then self:closeOverLibrary(dialog, view) end end
+    local buttons = {}
+    for _i, mode in ipairs(Sleep.MODES) do
+        local m = mode
+        table.insert(buttons, { {
+            text = (self:sleepMode() == m and "✓ " or "") .. _(Sleep.MODE_LABELS[m]),
+            callback = function() close(); self:setSleepMode(m) end,
+        } })
+    end
+    dialog = ButtonDialog:new{
+        title = _("Sleep screen"),
+        title_align = "center",
+        buttons = buttons,
+    }
+    self:showOverLibrary(dialog, view)
+end
+
+--- ☰ → Library → Sleep screen (Sleep Screen Studio). Modes: KOReader's
+-- own sleep screen, the last book's full-bleed cover, the cover with a
+-- progress pill, or a stats card rendered fresh on suspend. Choosing a
+-- mode snapshots the screensaver settings in force; Off restores them.
 function Library:sleepCoverMenu()
+    local Sleep = require("librarysleep")
+    local items = {}
+    for _i, mode in ipairs(Sleep.MODES) do
+        local m = mode
+        table.insert(items, {
+            text = _(Sleep.MODE_LABELS[m]),
+            radio = true,
+            checked_func = function() return self:sleepMode() == m end,
+            callback = function() self:setSleepMode(m) end,
+        })
+    end
     return {
-        text = _("Sleep screen: cover of last book"),
-        help_text = _("When the device sleeps, show the cover of the book you read last, also when you are in the Library or the file browser. This turns on KOReader's own \"Show book cover on sleep screen\" (Settings → Screen → Sleep screen). If the book has no cover, KOReader shows its usual sleep screen image. Turning this off brings back the sleep screen you had before."),
-        checked_func = function() return self:sleepCoverIsOn() end,
-        callback = function() self:toggleSleepCover() end,
+        text = _("Sleep screen"),
+        help_text = _("What the device shows while it sleeps. Book cover is KOReader's own cover sleep screen, full-bleed. Cover + progress adds the book's progress as a message at the bottom. Stats card renders the current cover with this week's reading time and your streak, refreshed every time the device sleeps. Off brings back the sleep screen you had before."),
+        sub_item_table = items,
     }
 end
 

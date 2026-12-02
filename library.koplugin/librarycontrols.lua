@@ -512,6 +512,16 @@ function Controls:onHold(_, ges)
             self._drag = i
             self:dragValue(i, self:sliderAt(i, ges.pos.x))
             self:settleIn(self.SETTLE_WATCHDOG)
+        elseif what == "toggle" then
+            -- Long-press Cover sleep opens the Sleep Screen Studio mode
+            -- menu; a tap still just toggles cover sleep on/off (onTap).
+            local t = self.toggles[i]
+            if t and t.id == "cover_sleep" and self.plugin
+                and self.plugin.showSleepModeMenu then
+                local plugin = self.plugin
+                self:close()
+                UIManager:nextTick(function() plugin:showSleepModeMenu() end)
+            end
         end
     end
     return true

@@ -159,3 +159,83 @@ describe("home widgets", function()
         eq(dirs[2], "/mnt/books/Poems")
     end)
 end)
+
+describe("smart discovery widgets", function()
+    local function bk(o)
+        local b = { path = o.path, title = o.title or o.path }
+        for k, v in pairs(o) do b[k] = v end
+        return b
+    end
+
+    it("next in series: first unread volume after a started or finished one", function()
+        local books = {
+            bk{ path = "/oz1", series = "Oz", series_index = 1, status = "complete" },
+            bk{ path = "/oz2", series = "Oz", series_index = 2, status = "new" },
+            bk{ path = "/oz3", series = "Oz", series_index = 3 },
+            bk{ path = "/mars1", series = "Mars", series_index = 1, status = "reading", percent = 0.3 },
+            bk{ path = "/mars2", series = "Mars", series_index = 2 },
+            bk{ path = "/dune1", series = "Dune", series_index = 1 },
+            bk{ path = "/dune2", series = "Dune", series_index = 2 },
+            bk{ path = "/done1", series = "Done", series_index = 1, status = "complete" },
+            bk{ path = "/plain", title = "No series" },
+        }
+        local got = W.nextInSeries(books)
+        eq(#got, 2, "one per qualifying series, shelf ordered by series name")
+        eq(got[1].path, "/mars2")
+        eq(got[2].path, "/oz2")
+        -- via the widget book source too
+        local via = W.books({ kind = "next_in_series" }, { all = books })
+        eq(#via, 2)
+        eq(via[2].path, "/oz2")
+        eq(W.label({ kind = "next_in_series" }), "Next in series")
+    end)
+
+    it("finish tonight: reading books with at most two hours left, soonest first", function()
+        local books = {
+            bk{ path = "/a", status = "reading", time_left = 3600 },
+            bk{ path = "/b", status = "reading", time_left = 900 },
+            bk{ path = "/c", status = "reading", time_left = 7200 },
+            bk{ path = "/d", status = "reading", time_left = 7201 },
+            bk{ path = "/e", status = "reading", time_left = 0 },
+            bk{ path = "/f", status = "reading" },
+            bk{ path = "/g", status = "new", time_left = 600 },
+            bk{ path = "/h", status = "complete", time_left = 600 },
+        }
+        local got = W.finishTonight(books)
+        eq(#got, 3)
+        eq(got[1].path, "/b")
+        eq(got[2].path, "/a")
+        eq(got[3].path, "/c")
+        eq(W.label({ kind = "finish_tonight" }), "Finish tonight")
+    end)
+
+    it("dusty shelf: reading books untouched for over 30 days, oldest first", function()
+        local now = 100 * 86400
+        local books = {
+            bk{ path = "/old", status = "reading", last_opened = 10 * 86400 },
+            bk{ path = "/older", status = "reading", last_opened = 5 * 86400 },
+            bk{ path = "/edge", status = "reading", last_opened = 70 * 86400 },
+            bk{ path = "/recent", status = "reading", last_opened = 99 * 86400 },
+            bk{ path = "/never", status = "reading" },
+            bk{ path = "/finished-long-ago", status = "complete", last_opened = 1 * 86400 },
+        }
+        local got = W.dustyShelf(books, now)
+        eq(#got, 2, "exactly 30 days old is not dusty yet")
+        eq(got[1].path, "/older")
+        eq(got[2].path, "/old")
+        local via = W.books({ kind = "dusty" }, { all = books, now = now })
+        eq(#via, 2)
+        eq(W.label({ kind = "dusty" }), "Dusty shelf")
+    end)
+
+    it("the three kinds are in the slot picker", function()
+        local seen = {}
+        for _, c in ipairs(W.CHOICES) do seen[c.kind] = c.label end
+        eq(seen.next_in_series, "Next in series")
+        eq(seen.finish_tonight, "Finish tonight")
+        eq(seen.dusty, "Dusty shelf")
+        local slots = W.normalize({ { kind = "dusty" }, { kind = "finish_tonight" } })
+        eq(#slots, 2)
+        eq(slots[1].kind, "dusty")
+    end)
+end)

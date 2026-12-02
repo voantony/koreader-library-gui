@@ -72,6 +72,7 @@ require("librarydedupe_spec") -- duplicate files, grouped copies, skipped folder
 require("libraryreturn_spec") -- close straight to the Library; startup choice
 require("libraryreadinglog_spec") -- reading log totals, streak, and every way in
 require("librarysimpleui_spec") -- opt-in SimpleUI navigation action
+require("librarysleep_spec") -- Sleep Screen Studio modes, snapshot/restore
 
 io.write("\n")
 for _, f in ipairs(failures) do print("FAIL: " .. f) end
