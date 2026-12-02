@@ -69,9 +69,14 @@ function Panel:paintTile(bb, a, t)
     local s = t.icon_size
     local cx, cy = t.icon_cx, t.icon_cy
     local br = math.floor(s * 0.72)
-    -- "on" (this page is bookmarked): a darker disc with a black ring
-    bb:paintCircle(cx, cy, br, on and C.COLOR_GRAY_9 or C.COLOR_GRAY_E)
-    if on then bb:paintCircle(cx, cy, br, C.COLOR_BLACK, math.max(3, math.floor(5 * L.u))) end
+    local ok_t, Theme = pcall(require, "librarytheme")
+    local tokens = ok_t and Theme and Theme.current and Theme.current() or nil
+    local disc_bg = on and (tokens and Theme.colorOr(tokens, tokens.soft_surface, C.COLOR_GRAY_9) or C.COLOR_GRAY_9)
+        or C.COLOR_GRAY_E
+    local ring_col = tokens and Theme.colorOr(tokens, tokens.accent, C.COLOR_BLACK) or C.COLOR_BLACK
+    -- "on" (bookmarked / readability active): soft tinted disc with accent ring
+    bb:paintCircle(cx, cy, br, disc_bg)
+    if on then bb:paintCircle(cx, cy, br, ring_col, math.max(3, math.floor(5 * L.u))) end
     if a.icon then
         local ok, icon = pcall(IconWidget.new, IconWidget, { icon = a.icon, width = s, height = s,
             alpha = true })
@@ -81,7 +86,7 @@ function Panel:paintTile(bb, a, t)
         end
     elseif a.glyph then
         text(bb, a.glyph, cx, cy, 26, { align = "center", valign = "center", bold = a.bold_glyph,
-            bg = on and C.COLOR_GRAY_9 or C.COLOR_GRAY_E })
+            color = on and ring_col or C.COLOR_BLACK, bg = disc_bg })
     end
     local label = (on and a.label_on) or a.label
     text(bb, label, cx, t.label_y, 14, { align = "center", bold = true, max_width = t.w - math.floor(8 * L.u) })
@@ -170,7 +175,17 @@ function Panel:onSwipe(_, ges)
     return true
 end
 
-function Panel:onHold() return true end
+function Panel:onHold(_, ges)
+    if not (ges and ges.pos) then return true end
+    local what, i = RM.hit(self.L, ges.pos.x, ges.pos.y)
+    if what == "tile" then
+        local a = self.actions[i]
+        if a and a.hold then
+            self:closeThen(a.hold)
+        end
+    end
+    return true
+end
 
 function Panel:onClose()
     self:close()
