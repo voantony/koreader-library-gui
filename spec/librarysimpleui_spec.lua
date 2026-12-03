@@ -311,3 +311,122 @@ describe("Use as SimpleUI library page", function()
         package.loaded["apps/filemanager/filemanager"] = prev_fm
     end)
 end)
+
+describe("SimpleUI docked bottom bar", function()
+    it("picks library_gui as active tab when present, falling back to home", function()
+        eq(SimpleUI.activeTabId({ "homescreen", "library_gui", "history" }), "library_gui")
+        eq(SimpleUI.activeTabId({ "homescreen", "home", "history" }), "home")
+        eq(SimpleUI.activeTabId({ "homescreen", "history" }), "library_gui")
+    end)
+
+    it("maps tap coordinates across normal tabs and navpager arrows", function()
+        local tabs = { "homescreen", "library_gui", "history", "favorites" }
+        local widths = { 250, 250, 250, 250 }
+        same(SimpleUI.hitSlot(10, 50, widths, tabs, false), { kind = "tab", id = "homescreen" }, "left margin clamps to first")
+        same(SimpleUI.hitSlot(100, 50, widths, tabs, false), { kind = "tab", id = "homescreen" })
+        same(SimpleUI.hitSlot(310, 50, widths, tabs, false), { kind = "tab", id = "library_gui" })
+        same(SimpleUI.hitSlot(560, 50, widths, tabs, false), { kind = "tab", id = "history" })
+        same(SimpleUI.hitSlot(1200, 50, widths, tabs, false), { kind = "tab", id = "favorites" }, "right margin clamps to last")
+
+        local np_widths = { 100, 200, 200, 200, 200, 100 }
+        same(SimpleUI.hitSlot(80, 50, np_widths, tabs, true), { kind = "prev" })
+        same(SimpleUI.hitSlot(200, 50, np_widths, tabs, true), { kind = "tab", id = "homescreen" })
+        same(SimpleUI.hitSlot(400, 50, np_widths, tabs, true), { kind = "tab", id = "library_gui" })
+        same(SimpleUI.hitSlot(990, 50, np_widths, tabs, true), { kind = "next" })
+    end)
+
+    it("builds a docked bar spec only when enabled, installed, and SimpleUI bar is visible", function()
+        local built_args
+        local fake_widget = { getSize = function() return { w = 1264, h = 92 } end }
+        local bar_h = 90
+        local navpager = false
+        local tabs = { "homescreen", "library_gui", "history", "favorites" }
+        local Bottombar = {
+            TOTAL_H = function() return bar_h end,
+            getTabWidths = function(n, w)
+                local out = {}
+                for i = 1, n do out[i] = math.floor(w / n) end
+                return out
+            end,
+            buildBarWidget = function(active, t)
+                built_args = { mode = "normal", active = active, tabs = t }
+                return fake_widget
+            end,
+            buildBarWidgetWithArrows = function(active, t, _, hp, hn)
+                built_args = { mode = "arrows", active = active, tabs = t, has_prev = hp, has_next = hn }
+                return fake_widget
+            end,
+        }
+        local Config = {
+            loadTabConfig = function() return tabs end,
+            isNavpagerEnabled = function() return navpager end,
+        }
+        local CoreUI = {
+            SIDE_M = function() return 24 end,
+            getUsableW = function(sw) return sw - 48 end,
+        }
+        local function load(name)
+            if name == SimpleUI.BOTTOMBAR_NAME then return Bottombar end
+            if name == SimpleUI.CONFIG_NAME then return Config end
+            if name == SimpleUI.CORE_NAME then return CoreUI end
+            return nil
+        end
+
+        eq(SimpleUI.dockBarSpec({ settings = {}, path = PATH, load = load, screen_w = 1264 }), nil, "off when setting off")
+        eq(SimpleUI.dockBarSpec({ settings = { simpleui_library = true }, path = "/plugins/library.koplugin/?.lua", load = load, screen_w = 1264 }), nil, "off when SimpleUI absent")
+
+        bar_h = 0
+        eq(SimpleUI.dockBarSpec({ settings = { simpleui_library = true }, path = PATH, load = load, screen_w = 1264 }), nil, "off when SimpleUI bar disabled")
+
+        bar_h = 90
+        local spec = SimpleUI.dockBarSpec({ settings = { simpleui_library = true }, path = PATH, load = load, screen_w = 1264 })
+        assert(spec ~= nil)
+        eq(spec.height, 92)
+        eq(spec.start_x, 24)
+        eq(spec.active_id, "library_gui")
+        eq(spec.has_arrows, false)
+        eq(#spec.widths, 4)
+        eq(built_args.mode, "normal")
+        eq(built_args.active, "library_gui")
+
+        navpager = true
+        local spec_np = SimpleUI.dockBarSpec({
+            settings = { simpleui_library = true }, path = PATH, load = load, screen_w = 1264,
+            has_prev = true, has_next = false,
+        })
+        eq(spec_np.has_arrows, true)
+        eq(#spec_np.widths, 6)
+        eq(built_args.mode, "arrows")
+        eq(built_args.has_prev, true)
+        eq(built_args.has_next, false)
+    end)
+
+    it("closes LibraryView and delegates other tabs to Bottombar.onTabTap while ignoring active tab", function()
+        local tapped, closed = {}, 0
+        local Bottombar = {
+            onTabTap = function(plugin, action_id, fm)
+                tapped[#tapped + 1] = { plugin = plugin, id = action_id, fm = fm }
+            end,
+        }
+        local fake_plugin = { name = "sui" }
+        local fake_fm = { name = "fm" }
+        local fake_ui = { nextTick = function(_, fn) fn() end }
+
+        eq(SimpleUI.activateTab("library_gui", {
+            active_id = "library_gui", bottombar = Bottombar, simpleui = fake_plugin, fm = fake_fm,
+            uimanager = fake_ui, close_view = function() closed = closed + 1 end,
+        }), false)
+        eq(closed, 0)
+        eq(#tapped, 0)
+
+        eq(SimpleUI.activateTab("homescreen", {
+            active_id = "library_gui", bottombar = Bottombar, simpleui = fake_plugin, fm = fake_fm,
+            uimanager = fake_ui, close_view = function() closed = closed + 1 end,
+        }), true)
+        eq(closed, 1)
+        eq(#tapped, 1)
+        eq(tapped[1].id, "homescreen")
+        eq(tapped[1].plugin, fake_plugin)
+        eq(tapped[1].fm, fake_fm)
+    end)
+end)

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 1.0.4 (2026-12-03)
+
+- **Keep SimpleUI's bottom navigation bar visible in Library GUI (`librarysimpleui.lua`, `libraryview.lua`).** When **Use as SimpleUI library page** is on and SimpleUI's bottom bar is enabled, Library GUI now docks SimpleUI's own native bottom bar right below the Library footer (highlighting **Library GUI** as the active tab, and reserving its height so nothing overlaps). Tapping **Home**, **History**, **Favorites**, or any other SimpleUI tab closes the Library and switches directly to that tab in one tap — no more `☰ → Close Library` detour. When SimpleUI's navpager arrows are enabled, they turn Library pages too. Zero impact when SimpleUI is absent or the setting is off. Thanks to u/Few_Hotel7407 (Reddit).
+
 ## 1.0.3 (2026-12-02)
 
 - **In-plugin updater now checks GitHub Releases (`libraryupdate.lua`).** Switched **☰ → Updates** from the old GitLab endpoint (which stopped at v0.8.1) to `voantony/koreader-library-gui` on GitHub Releases, reading `library.koplugin-v<version>.zip` and its SHA256 directly from the published release notes so future updates install directly on-device.

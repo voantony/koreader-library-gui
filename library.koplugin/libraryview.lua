@@ -1908,6 +1908,72 @@ function LibraryView:continueHeaderHeight()
     return self._continue_header_h
 end
 
+local SimpleUIBarHost = InputContainer:extend{
+    width = 0,
+    spec = nil,
+    view = nil,
+}
+
+function SimpleUIBarHost:init()
+    local h = (self.spec and self.spec.height) or 0
+    self.dimen = Geom:new{ x = 0, y = 0, w = self.width, h = h }
+    self[1] = self.spec and self.spec.widget or nil
+    local range = function() return Core.gestureRect(self.dimen) end
+    self.ges_events = {
+        TapSimpleUIBar = { GestureRange:new{ ges = "tap", range = range } },
+    }
+end
+
+function SimpleUIBarHost:getSize()
+    return Geom:new{ w = self.dimen.w, h = self.dimen.h }
+end
+
+function SimpleUIBarHost:paintTo(bb, x, y)
+    self.dimen.x, self.dimen.y = x, y
+    InputContainer.paintTo(self, bb, x, y)
+end
+
+function SimpleUIBarHost:onTapSimpleUIBar(_, ges)
+    local spec = self.spec
+    local view = self.view
+    if not (spec and ges and ges.pos) then return true end
+    local ok_s, SimpleUI = pcall(require, "librarysimpleui")
+    if not (ok_s and SimpleUI and SimpleUI.hitSlot) then return true end
+    local hit = SimpleUI.hitSlot(ges.pos.x, spec.start_x, spec.widths, spec.tabs, spec.has_arrows)
+    if not hit then return true end
+    if hit.kind == "prev" then
+        if view and view.prevPage then view:prevPage() end
+    elseif hit.kind == "next" then
+        if view and view.nextPage then view:nextPage() end
+    elseif hit.kind == "tab" and hit.id then
+        SimpleUI.activateTab(hit.id, {
+            active_id = spec.active_id,
+            bottombar = spec.bottombar,
+            close_view = function()
+                if view then UIManager:close(view) end
+            end,
+        })
+    end
+    return true
+end
+
+function LibraryView:buildSimpleUIBarSpec(has_prev, has_next)
+    local plugin = self.plugin
+    if not (plugin and plugin.settings) then return nil end
+    local ok_s, SimpleUI = pcall(require, "librarysimpleui")
+    if not (ok_s and SimpleUI and SimpleUI.dockBarSpec) then return nil end
+    local ok_b, spec = pcall(SimpleUI.dockBarSpec, {
+        settings = plugin.settings,
+        screen_w = self.width,
+        has_prev = has_prev,
+        has_next = has_next,
+    })
+    if ok_b and type(spec) == "table" and spec.widget and spec.height and spec.height > 0 then
+        return spec
+    end
+    return nil
+end
+
 --- Rebuild everything below the search bar.
 function LibraryView:buildBody()
     local t0 = time.now()
@@ -1931,6 +1997,8 @@ function LibraryView:buildBody()
     -- (empty when there is nothing to suggest) so the grid does not jump.
     local suggest_row = keyboard_h > 0 and self.search_suggestions and self:buildSuggestions() or nil
     if suggest_row then fixed = fixed + suggest_row:getSize().h end
+    local sui_bar = keyboard_h == 0 and self:buildSimpleUIBarSpec(false, false) or nil
+    if sui_bar then fixed = fixed + sui_bar.height end
     local grid_h = math.max(self.label_h + 20, self.dimen.h - fixed - keyboard_h)
 
     -- Continue reading / Recently opened: shown only on page 1 of the Books
@@ -2127,6 +2195,10 @@ function LibraryView:buildBody()
     end
     for _, p in ipairs(continue_missing) do table.insert(self.missing_covers, p) end
     local footer = self:buildFooter(page, pages, #data.items, data.kind)
+    if sui_bar and sui_bar.has_arrows then
+        local refreshed = self:buildSimpleUIBarSpec(page > 1, page < pages)
+        if refreshed then sui_bar = refreshed end
+    end
 
     -- Tabs stay under the search bar unless the reader moves them under
     -- the footer (#17). Filters stay with the shelf either way.
@@ -2142,6 +2214,13 @@ function LibraryView:buildBody()
     table.insert(self.body, footer)
     if tabs_bottom then table.insert(self.body, tabs) end
     if suggest_row then table.insert(self.body, suggest_row) end
+    if sui_bar then
+        table.insert(self.body, SimpleUIBarHost:new{
+            width = self.width,
+            spec = sui_bar,
+            view = self,
+        })
+    end
 
     -- While the shelf is expanded by a swipe, a hairline under the search
     -- bar marks the widgets as only temporarily hidden (issue #3).
