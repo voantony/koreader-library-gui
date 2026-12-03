@@ -599,6 +599,9 @@ function Library:toggleSimpleUILibrary()
     self.settings.simpleui_library = not SimpleUI.enabled(self.settings)
     self:saveSettings()
     SimpleUI.sync({ settings = self.settings })
+    if shared.view and shared.view.refreshBody then
+        shared.view:refreshBody(true)
+    end
     return self.settings.simpleui_library == true
 end
 

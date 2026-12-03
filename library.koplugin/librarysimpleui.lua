@@ -189,4 +189,192 @@ function M.sync(opts)
     return "registered"
 end
 
+M.BOTTOMBAR_NAME = "screens/sui_bottombar"
+M.CORE_NAME = "infra/sui_core"
+
+--- Which tab id to highlight as active on SimpleUI's bottom bar.
+function M.activeTabId(tabs)
+    if type(tabs) == "table" then
+        for i = 1, #tabs do
+            if tabs[i] == M.ACTION_ID then return M.ACTION_ID end
+        end
+        for i = 1, #tabs do
+            if tabs[i] == "home" then return "home" end
+        end
+    end
+    return M.ACTION_ID
+end
+
+--- Map a horizontal tap coordinate on SimpleUI's bottom bar to a slot action.
+-- Returns { kind = "prev" } | { kind = "next" } | { kind = "tab", id = string } | nil.
+function M.hitSlot(x, start_x, widths, tabs, has_arrows)
+    if type(x) ~= "number" or type(widths) ~= "table" or #widths == 0 then return nil end
+    local sx = tonumber(start_x) or 0
+    local n = #widths
+    local hit_idx
+    local cur = sx
+    if x < sx then
+        hit_idx = 1
+    else
+        for i = 1, n do
+            local w = tonumber(widths[i]) or 0
+            if x >= cur and x < cur + w then
+                hit_idx = i
+                break
+            end
+            cur = cur + w
+        end
+        if not hit_idx then hit_idx = n end
+    end
+    if has_arrows then
+        if hit_idx == 1 then return { kind = "prev" } end
+        if hit_idx == n then return { kind = "next" } end
+        local id = type(tabs) == "table" and tabs[hit_idx - 1] or nil
+        if type(id) == "string" and id ~= "" then return { kind = "tab", id = id } end
+        return nil
+    end
+    local id = type(tabs) == "table" and tabs[hit_idx] or nil
+    if type(id) == "string" and id ~= "" then return { kind = "tab", id = id } end
+    return nil
+end
+
+local function loadMod(opts, name)
+    if type(opts.load) == "function" then
+        local ok, mod = pcall(opts.load, name)
+        return ok and type(mod) == "table" and mod or nil
+    end
+    local ok, mod = pcall(require, name)
+    return ok and type(mod) == "table" and mod or nil
+end
+
+--- Build a docked native SimpleUI bottom bar for LibraryView when "Use as
+-- SimpleUI library page" is on and SimpleUI's bottom bar is enabled.
+-- Returns nil whenever SimpleUI is absent, disabled, or its bar is hidden.
+function M.dockBarSpec(opts)
+    opts = opts or {}
+    local path = opts.path
+    if path == nil then path = package.path end
+    if not M.enabled(opts.settings) or not M.installed(path) then return nil end
+
+    local Bottombar = loadMod(opts, M.BOTTOMBAR_NAME)
+    local Config = loadMod(opts, M.CONFIG_NAME)
+    if not Bottombar or not Config then return nil end
+    if type(Bottombar.TOTAL_H) ~= "function" or type(Config.loadTabConfig) ~= "function" then
+        return nil
+    end
+
+    local ok_h, bar_h = pcall(Bottombar.TOTAL_H)
+    bar_h = ok_h and tonumber(bar_h) or 0
+    if bar_h <= 0 then return nil end
+
+    local ok_t, tabs = pcall(Config.loadTabConfig)
+    if not ok_t or type(tabs) ~= "table" or #tabs == 0 then return nil end
+
+    local navpager = false
+    if type(Config.isNavpagerEnabled) == "function" then
+        local ok_np, np = pcall(Config.isNavpagerEnabled)
+        navpager = ok_np and np == true
+    end
+
+    local active_id = M.activeTabId(tabs)
+    local screen_w = tonumber(opts.screen_w) or 0
+    local CoreUI = loadMod(opts, M.CORE_NAME)
+    local side_m = 0
+    if CoreUI and type(CoreUI.SIDE_M) == "function" then
+        local ok_m, m = pcall(CoreUI.SIDE_M)
+        if ok_m and tonumber(m) then side_m = tonumber(m) end
+    end
+    local usable_w = math.max(1, screen_w - 2 * side_m)
+    if CoreUI and type(CoreUI.getUsableW) == "function" and screen_w > 0 then
+        local ok_u, u = pcall(CoreUI.getUsableW, screen_w)
+        if ok_u and tonumber(u) and tonumber(u) > 0 then usable_w = tonumber(u) end
+    end
+
+    local total_slots = navpager and (#tabs + 2) or #tabs
+    local widths
+    if type(Bottombar.getTabWidths) == "function" then
+        local ok_w, w = pcall(Bottombar.getTabWidths, total_slots, usable_w)
+        if ok_w and type(w) == "table" and #w == total_slots then widths = w end
+    end
+    if not widths then
+        widths = {}
+        local each = math.floor(usable_w / total_slots)
+        for i = 1, total_slots do widths[i] = each end
+    end
+
+    local widget
+    if navpager and type(Bottombar.buildBarWidgetWithArrows) == "function" then
+        local ok_b, w = pcall(Bottombar.buildBarWidgetWithArrows, active_id, tabs, nil,
+            opts.has_prev == true, opts.has_next == true)
+        if ok_b then widget = w end
+    elseif type(Bottombar.buildBarWidget) == "function" then
+        local ok_b, w = pcall(Bottombar.buildBarWidget, active_id, tabs)
+        if ok_b then widget = w end
+    end
+    if not widget then return nil end
+
+    local measured_h = bar_h
+    if type(widget.getSize) == "function" then
+        local ok_sz, sz = pcall(widget.getSize, widget)
+        if ok_sz and type(sz) == "table" and tonumber(sz.h) and tonumber(sz.h) > 0 then
+            measured_h = tonumber(sz.h)
+        end
+    end
+
+    return {
+        widget = widget,
+        height = measured_h,
+        start_x = side_m,
+        widths = widths,
+        tabs = tabs,
+        has_arrows = navpager,
+        active_id = active_id,
+        bottombar = Bottombar,
+    }
+end
+
+--- Close LibraryView and delegate a docked SimpleUI bottom-bar tab tap back
+-- to SimpleUI's native Bottombar.onTabTap handler.
+function M.activateTab(action_id, opts)
+    opts = opts or {}
+    if type(action_id) ~= "string" or action_id == "" then return false end
+    if action_id == M.ACTION_ID or (opts.active_id and action_id == opts.active_id) then
+        return false
+    end
+    local Bottombar = opts.bottombar or loadMod(opts, M.BOTTOMBAR_NAME)
+    if not (Bottombar and type(Bottombar.onTabTap) == "function") then return false end
+
+    if type(opts.close_view) == "function" then
+        pcall(opts.close_view)
+    end
+
+    local function dispatch()
+        local plugin = opts.simpleui
+        if plugin == nil then plugin = M.findSimpleUI() end
+        local fm = opts.fm
+        if fm == nil then
+            local fm_mod = package.loaded["apps/filemanager/filemanager"]
+            fm = fm_mod and fm_mod.instance or nil
+        end
+        if plugin then
+            local ok, err = pcall(Bottombar.onTabTap, plugin, action_id, fm)
+            if not ok then
+                warn("Library: SimpleUI bottom bar tap failed: " .. tostring(err))
+            end
+        end
+    end
+
+    local ui = opts.uimanager
+    if ui == nil then
+        local ok_u, loaded = pcall(require, "ui/uimanager")
+        if ok_u then ui = loaded end
+    end
+    if type(ui) == "table" and type(ui.nextTick) == "function" then
+        ui:nextTick(dispatch)
+    else
+        dispatch()
+    end
+    return true
+end
+
 return M
