@@ -633,3 +633,50 @@ describe("edge strips", function()
         eq(Core.edgeStrip(10, 0), nil)
     end)
 end)
+
+describe("folder groups", function()
+    it("groups books by relative folder and puts root books at the end", function()
+        local books = {
+            { title = "Dune", folder = "Sci-Fi" },
+            { title = "Foundation", folder = "/Sci-Fi/" },
+            { title = "Hobbit", folder = "Fantasy" },
+            { title = "Mistborn", folder = "Fantasy\\Sanderson" },
+            { title = "Loose", folder = "" },
+            { title = "NoFolder" },
+        }
+        local groups = Core.folderGroups(books, nil, "Root")
+        eq(#groups, 4)
+        eq(groups[1].kind, "folders")
+        eq(groups[1].name, "Fantasy")
+        eq(#groups[1].books, 1)
+        eq(groups[2].name, "Fantasy/Sanderson")
+        eq(#groups[2].books, 1)
+        eq(groups[3].name, "Sci-Fi")
+        eq(#groups[3].books, 2)
+        eq(groups[4].name, "Root")
+        eq(groups[4].root, true)
+        eq(#groups[4].books, 2)
+        eq(#Core.folderGroups({}), 0)
+    end)
+
+    it("strips a shared wrapper prefix when every subfolder sits under one parent", function()
+        local books = {
+            { title = "Dune", folder = "documents/Sci-Fi" },
+            { title = "Hobbit", folder = "documents/Fantasy" },
+        }
+        local groups = Core.folderGroups(books)
+        eq(#groups, 2)
+        eq(groups[1].name, "Fantasy")
+        eq(groups[2].name, "Sci-Fi")
+        -- Keep prefix when books also live directly in the parent folder
+        books[#books + 1] = { title = "Misc", folder = "documents" }
+        local mixed = Core.folderGroups(books)
+        eq(#mixed, 3)
+        eq(mixed[1].name, "documents")
+        eq(mixed[2].name, "documents/Fantasy")
+    end)
+
+    it("enables the A-Z strip for the folders group list", function()
+        eq(Core.scrubberMode({ kind = "groups", tab = "folders" }), "name")
+    end)
+end)

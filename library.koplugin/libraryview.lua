@@ -67,9 +67,63 @@ local Covers = require("librarycovers")
 local Zones = require("libraryzones")
 local Keyboard = require("librarykeyboard")
 local Suggest = require("librarysuggest")
+local ok_theme, theme_mod = pcall(require, "librarytheme")
+local Theme = (ok_theme and type(theme_mod) == "table") and theme_mod or nil
 local Screen = Device.screen
 local _ = require("gettext")
 local T = require("ffi/util").template
+
+local function buttonTheme()
+    if Theme and type(Theme.current) == "function" then
+        local ok, t = pcall(Theme.current)
+        if ok and type(t) == "table" then return t end
+    end
+    return nil
+end
+
+local function buttonColors()
+    local t = buttonTheme()
+    local fill = (Theme and Theme.colorOr)
+        and Theme.colorOr(t, t and t.soft_surface, Blitbuffer.COLOR_GRAY_E)
+        or Blitbuffer.COLOR_GRAY_E
+    local border = (Theme and Theme.colorOr)
+        and Theme.colorOr(t, t and t.bar_track, Blitbuffer.COLOR_GRAY_B)
+        or Blitbuffer.COLOR_GRAY_B
+    return fill, border
+end
+
+--- Paint a subtle rounded pill behind a button without wrapping its widget tree.
+local function pillBackdrop(btn, radius_frac, square_centered)
+    if not btn or type(btn.paintTo) ~= "function" then return btn end
+    local orig_paint = btn.paintTo
+    btn.paintTo = function(self_btn, bb, x, y)
+        local sz = (self_btn.dimen and self_btn.dimen.w and self_btn.dimen.w > 0 and self_btn.dimen)
+            or (self_btn.getSize and self_btn:getSize())
+        if bb and sz and sz.w and sz.h and sz.w > 4 and sz.h > 4 then
+            local inset = math.max(2, math.floor(math.min(sz.w, sz.h) * 0.08))
+            local pw, ph = sz.w - 2 * inset, sz.h - 2 * inset
+            local px, py = x + inset, y + inset
+            if square_centered and pw > ph then
+                px = x + math.floor((sz.w - ph) / 2)
+                pw = ph
+            end
+            if pw > 4 and ph > 4 then
+                local fill, border = buttonColors()
+                local r = math.floor(math.min(pw, ph) * (radius_frac or 0.30))
+                local bw = math.max(1, Size.border and Size.border.thin or 1)
+                if Theme and Theme.paintRoundedRect and Theme.paintBorder then
+                    Theme.paintRoundedRect(bb, px, py, pw, ph, fill, r)
+                    Theme.paintBorder(bb, px, py, pw, ph, bw, border, r, true)
+                elseif bb.paintRoundedRect and bb.paintBorder then
+                    bb:paintRoundedRect(px, py, pw, ph, fill, r)
+                    bb:paintBorder(px, py, pw, ph, bw, border, r, true)
+                end
+            end
+        end
+        return orig_paint(self_btn, bb, x, y)
+    end
+    return btn
+end
 
 local TABS = {
     { id = "books", text = _("Books") },
@@ -810,7 +864,7 @@ function LibraryView:readingLogButtonWidth()
     local sz = sample.getSize and sample:getSize()
     local w = sz and tonumber(sz.w)
     if sample.free then sample:free() end
-    local pad = (Size.padding and Size.padding.default or 0) * 2
+    local pad = ((Size.padding and (Size.padding.large or Size.padding.default)) or 0) * 2
     if not w or w < 1 then
         return Screen:scaleBySize(56)
     end
@@ -830,18 +884,20 @@ function LibraryView:onOpenReadingLog()
 end
 
 function LibraryView:readingLogHeaderButton()
+    local fill = buttonColors()
     local label = TextWidget:new{
         text = _("Log"),
         face = Font:getFace("cfont", 16),
         bold = true,
+        bgcolor = fill,
     }
-    return TapArea:new{
+    return pillBackdrop(TapArea:new{
         min_w = self._log_button_w or self:readingLogButtonWidth(),
         min_h = Tiles.minTouch(),
         align = "center",
         callback = function() self:onOpenReadingLog() end,
         label,
-    }
+    }, 0.5)
 end
 
 function LibraryView:assembleHeader()
@@ -1007,12 +1063,18 @@ function LibraryView:reloadData()
 end
 
 function LibraryView:groupsFor(tab)
-    if tab == "collections" and self:showingGenres() then return self:groupsFor("genres") end
+    if tab == "collections" then
+        local mode = self:collectionsView()
+        if mode ~= "collections" then return self:groupsFor(mode) end
+    end
     if self.groups_cache[tab] then return self.groups_cache[tab] end
     local groups
     if tab == "genres" then
         -- the keywords (Calibre tags) already in the index: no book is opened
         groups = Core.genreGroups(self.sorted, self.plugin.collate, lower, _("Unsorted"))
+    elseif tab == "folders" then
+        -- subfolders under the library root, already captured on each book during scan
+        groups = Core.folderGroups(self.sorted, self.plugin.collate, _("Root"))
     elseif tab == "collections" then
         groups = self.plugin:getCollections()
         -- Like the Kindle: a collection's books follow the chosen sort.
@@ -1037,17 +1099,29 @@ function LibraryView:groupsFor(tab)
     return groups
 end
 
---- The Collections tab shows Genres instead (the switch under the tabs).
-function LibraryView:showingGenres()
+--- Which sub-view the Collections tab shows: "collections", "genres", or "folders".
+function LibraryView:collectionsView()
     local s = self.plugin.settings
-    return s ~= nil and s.collections_view == "genres"
+    local v = s and s.collections_view
+    if v == "genres" or v == "folders" then return v end
+    return "collections"
 end
 
---- Flip the Collections tab between "collections" and "genres" (remembered).
+--- The Collections tab shows Genres instead (the switch under the tabs).
+function LibraryView:showingGenres()
+    return self:collectionsView() == "genres"
+end
+
+--- The Collections tab shows Folders instead (the switch under the tabs).
+function LibraryView:showingFolders()
+    return self:collectionsView() == "folders"
+end
+
+--- Flip the Collections tab between "collections", "genres", and "folders" (remembered).
 function LibraryView:setCollectionsView(mode)
     local s = self.plugin.settings
     if not s then return end
-    local want = mode == "genres" and "genres" or nil
+    local want = (mode == "genres" or mode == "folders") and mode or nil
     if s.collections_view == want then return end
     self:keyboardGuard()
     s.collections_view = want
@@ -1064,6 +1138,7 @@ function LibraryView:searchHint()
     if scope == "authors" then return _("Search authors\u{2026}") end
     if scope == "series" then return _("Search series or authors\u{2026}") end
     if scope == "collections" and self:showingGenres() then return _("Search genres\u{2026}") end
+    if scope == "collections" and self:showingFolders() then return _("Search folders\u{2026}") end
     if scope == "collections" then return _("Search collections\u{2026}") end
     return _("Search title, author, series")
 end
@@ -1158,19 +1233,22 @@ function LibraryView:buildTabs()
 end
 
 local GROUP_COUNT = { authors = _("%1 authors"), series = _("%1 series"), collections = _("%1 collections"),
-    genres = _("%1 genres") }
+    genres = _("%1 genres"), folders = _("%1 folders") }
 
---- Collections tab: the Collections | Genres switch.
+--- Collections tab: the Collections | Genres | Folders switch.
 function LibraryView:buildCollectionsSwitch()
     local margin = Size.margin.default + Size.padding.default
-    local genres = self:showingGenres()
+    local mode = self:collectionsView()
     local row = HorizontalGroup:new{
         align = "center",
-        Tiles.Chip:new{ text = _("Collections"), selected = not genres,
+        Tiles.Chip:new{ text = _("Collections"), selected = mode == "collections",
             callback = function() self:setCollectionsView("collections") end, show_parent = self },
         HorizontalSpan:new{ width = Size.padding.default },
-        Tiles.Chip:new{ text = _("Genres"), selected = genres,
+        Tiles.Chip:new{ text = _("Genres"), selected = mode == "genres",
             callback = function() self:setCollectionsView("genres") end, show_parent = self },
+        HorizontalSpan:new{ width = Size.padding.default },
+        Tiles.Chip:new{ text = _("Folders"), selected = mode == "folders",
+            callback = function() self:setCollectionsView("folders") end, show_parent = self },
     }
     local pad = Size.padding.default
     return FrameContainer:new{
@@ -1319,9 +1397,9 @@ end
 function LibraryView:buildFooter(page, pages, total, kind)
     local margin = Size.margin.default + Size.padding.default
     local f = Font:getFace("cfont", 15)
+    local group_tab = self.tab == "collections" and self:collectionsView() or self.tab
     local left = kind == "books" and T(_("%1 books · %2"), total, self.plugin:sortName(self.sort))
-        or T(GROUP_COUNT[(self.tab == "collections" and self:showingGenres()) and "genres" or self.tab]
-            or _("%1 groups"), total)
+        or T(GROUP_COUNT[group_tab] or _("%1 groups"), total)
     if self:inSeries() then
         local pr = Core.seriesProgress(self.group.books)
         left = T(_("%1 of %2 read"), pr.read, pr.total)
@@ -1355,6 +1433,7 @@ function LibraryView:buildFooter(page, pages, total, kind)
             show_parent = self,
         }
         if not enabled and btn.image then btn.image.dim = true end
+        if enabled then pillBackdrop(btn, 0.30, true) end
         return btn
     end
     local more = self:inSeries() -- past the last page: the next series
@@ -1401,12 +1480,12 @@ function LibraryView:buildFooter(page, pages, total, kind)
             show_parent = self,
         }
         if not enabled and btn.image then btn.image.dim = true end
-        return btn
+        return pillBackdrop(btn, 0.30)
     end
     -- Size and view beside the page navigation (issue #5): same thumb-sized
     -- target as the other chrome buttons, always enabled.
     local function navButton(icon, callback, hold)
-        return IconButton:new{
+        return pillBackdrop(IconButton:new{
             icon = icon,
             width = chrome_icon, height = chrome_icon,
             padding = chrome_pad,
@@ -1415,7 +1494,7 @@ function LibraryView:buildFooter(page, pages, total, kind)
             callback = callback,
             hold_callback = hold,
             show_parent = self,
-        }
+        }, 0.30)
     end
     local menu_btn
     for _, item in ipairs(Core.footerChrome(self.last_book ~= nil)) do
@@ -2699,7 +2778,8 @@ function LibraryView:reresolveGroup()
     local g = self.group
     if not g then return end
     local kind = g.kind
-    if kind ~= "collections" and kind ~= "authors" and kind ~= "series" and kind ~= "genres" then return end
+    if kind ~= "collections" and kind ~= "authors" and kind ~= "series"
+            and kind ~= "genres" and kind ~= "folders" then return end
     for _, ng in ipairs(self:groupsFor(kind)) do
         if ng.name == g.name then self.group = ng; return end
     end
@@ -3645,16 +3725,17 @@ end
 --- Close the card's destination: the Genres, Collections, Series or Authors
 -- shelf named `name`. One refresh. Returns true when that shelf exists.
 function LibraryView:openNamedShelf(kind, name)
-    if kind ~= "genres" and kind ~= "collections" and kind ~= "series" and kind ~= "authors" then
+    if kind ~= "genres" and kind ~= "folders" and kind ~= "collections"
+            and kind ~= "series" and kind ~= "authors" then
         return false
     end
     self:keyboardGuard()
     self:resetQuery()
     local s = self.plugin.settings
-    if kind == "genres" or kind == "collections" then
+    if kind == "genres" or kind == "folders" or kind == "collections" then
         self.tab = "collections"
         if s then
-            local want = kind == "genres" and "genres" or nil
+            local want = (kind == "genres" or kind == "folders") and kind or nil
             if s.collections_view ~= want then
                 s.collections_view = want
                 if self.plugin.saveSettings then self.plugin:saveSettings() end
@@ -3666,7 +3747,7 @@ function LibraryView:openNamedShelf(kind, name)
     self.group, self.page = nil, 1
     self.groups_cache = {}
     if not self.sorted and self.reloadData then self:reloadData() end
-    local groups = self:groupsFor(kind == "genres" and "genres" or self.tab)
+    local groups = self:groupsFor((kind == "genres" or kind == "folders") and kind or self.tab)
     local g = Core.shelfMatch(name, groups, lower)
     if g then
         self.saved_page = 1

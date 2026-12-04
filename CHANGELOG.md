@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 1.0.5 (2026-12-04)
+
+- **Browse by Folders (`librarycore.lua`, `libraryview.lua`).** Added a **Folders** switch alongside **Collections** and **Genres** on the **Collections** tab (`Collections | Genres | Folders`). Each subfolder under your Library root appears as its own visual shelf with stacked covers, book counts, search filtering, A–Z strip navigation, and per-folder sort/view memory — ideal if you organize your books into one folder per genre or category. Books sitting directly in the root folder are grouped under **Root** at the end.
+- **Refined button & chip design (`libraryview.lua`, `librarytile.lua`).** Footer icon buttons (`☰`, cover size, layout toggle, and active page arrows) and the header `Log` button now sit on soft, cohesive rounded pills with hairline borders that follow your active Colorsoft palette (or clean neutral grayscale in Monochrome / Library-only mode), paired with softer unselected filter and shelf chips for stronger active/inactive hierarchy. Thanks to u/Few_Hotel7407 (Reddit).
+
 ## 1.0.4 (2026-12-03)
 
 - **Keep SimpleUI's bottom navigation bar visible in Library GUI (`librarysimpleui.lua`, `libraryview.lua`).** When **Use as SimpleUI library page** is on and SimpleUI's bottom bar is enabled, Library GUI now docks SimpleUI's own native bottom bar right below the Library footer (highlighting **Library GUI** as the active tab, and reserving its height so nothing overlaps). Tapping **Home**, **History**, **Favorites**, or any other SimpleUI tab closes the Library and switches directly to that tab in one tap — no more `☰ → Close Library` detour. When SimpleUI's navpager arrows are enabled, they turn Library pages too. Zero impact when SimpleUI is absent or the setting is off. Thanks to u/Few_Hotel7407 (Reddit).
