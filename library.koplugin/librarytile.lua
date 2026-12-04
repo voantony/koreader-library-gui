@@ -998,11 +998,11 @@ M.Chip = Chip
 
 function Chip:init()
     local f = getFaces()
+    local t = theme()
     local fg = self.selected and Blitbuffer.COLOR_WHITE or Blitbuffer.COLOR_BLACK
-    local bg = self.selected and Blitbuffer.COLOR_GRAY_2 or Blitbuffer.COLOR_WHITE
-    local border = self.selected and Blitbuffer.COLOR_GRAY_2 or Blitbuffer.COLOR_GRAY_7
+    local bg = self.selected and Blitbuffer.COLOR_GRAY_2 or Theme.colorOr(t, t.soft_surface, Blitbuffer.COLOR_WHITE)
+    local border = self.selected and Blitbuffer.COLOR_GRAY_2 or Theme.colorOr(t, t.bar_track, Blitbuffer.COLOR_GRAY_B)
     if self.selected then
-        local t = theme()
         bg = Theme.colorOr(t, t.chip_fill, bg)
         border = bg
     end

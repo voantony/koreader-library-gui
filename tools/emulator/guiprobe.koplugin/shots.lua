@@ -2395,5 +2395,41 @@ scenarios.minimal = function()
     end)
 end
 
+scenarios.folders = function()
+    whenLibrary(function()
+        q(0.5, function()
+            dismissNotices()
+            home{ tab = "books", sort = "title", filter = "all" }
+        end)
+        q(0.6, function()
+            shot("folders-home-buttons")
+            local view = V()
+            if view then
+                view:setTab("collections")
+                view:setCollectionsView("folders")
+            end
+        end)
+        q(0.8, function()
+            local folders_chip = findAnywhere("Folders")
+            local view = V()
+            local groups = view and view:groupsFor("folders") or {}
+            P("folders view", tostring(folders_chip), "groups", #groups)
+            if not (folders_chip and #groups > 0) then
+                state.ok = false
+                P("FAIL folders tab missing chip or folder groups")
+            else
+                P("PASS folders tab")
+            end
+            shot("folders-list")
+            if view and groups[1] then
+                view:openGroup(groups[1])
+            end
+        end)
+        q(0.8, function()
+            shot("folders-inside")
+        end)
+    end)
+end
+
 return scenarios
 end

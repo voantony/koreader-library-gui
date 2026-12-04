@@ -993,6 +993,56 @@ function Core.genreGroups(books, collate, lower, unsorted_name)
     return order
 end
 
+--- Group books by their folder relative to the library root (`book.folder`).
+-- Subfolders are sorted alphabetically; books sitting directly in the root
+-- folder are collected into one group (`root = true`, named `root_name`) at
+-- the end.
+-- @treturn table list of `{ kind = "folders", name =, books = }`, by name
+function Core.folderGroups(books, collate, root_name)
+    local buckets, order, root_books = {}, {}, {}
+    for _, book in ipairs(books or {}) do
+        local folder = type(book.folder) == "string" and book.folder or ""
+        folder = folder:gsub("\\", "/"):gsub("^/+", ""):gsub("/+$", "")
+        if folder == "" then
+            root_books[#root_books + 1] = book
+        else
+            local g = buckets[folder]
+            if not g then
+                g = { kind = "folders", name = folder, books = {} }
+                buckets[folder] = g
+                order[#order + 1] = g
+            end
+            g.books[#g.books + 1] = book
+        end
+    end
+    if #order >= 2 then
+        while true do
+            local head = order[1].name:match("^([^/]+)/")
+            if not head then break end
+            local prefix = head .. "/"
+            local shared = true
+            for i = 2, #order do
+                if order[i].name:sub(1, #prefix) ~= prefix then
+                    shared = false
+                    break
+                end
+            end
+            if not shared then break end
+            for _, g in ipairs(order) do
+                g.name = g.name:sub(#prefix + 1)
+            end
+        end
+    end
+    table.sort(order, function(a, b)
+        if a.name ~= b.name then return cmpText(a.name, b.name, collate) end
+        return false
+    end)
+    if #root_books > 0 then
+        order[#order + 1] = { kind = "folders", name = root_name or "Root", books = root_books, root = true }
+    end
+    return order
+end
+
 ----------------------------------------------------------------------------
 -- Search
 ----------------------------------------------------------------------------
@@ -4004,7 +4054,7 @@ function Core.scrubberMode(state)
             if one_page then return nil end
             return "name"
         end
-        if tab == "authors" or tab == "collections" or tab == "genres" then
+        if tab == "authors" or tab == "collections" or tab == "genres" or tab == "folders" then
             return "name"
         end
         return nil
